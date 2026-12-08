@@ -1,0 +1,105 @@
+:root {
+  color-scheme: dark;
+  --pink: #ff8fb8;
+  --pink-soft: #ffd2e2;
+  --ink: #e6e9f0;
+}
+* { box-sizing: border-box }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000 }
+body { font-family: "JetBrains Mono", Consolas, "Courier New", monospace; color: var(--ink); user-select: none }
+button { font: inherit }
+
+.stage { position: relative; width: 100%; height: 100%; min-height: 540px; overflow: hidden; background: #000 }
+#scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none }
+.vignette {
+  position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background:
+    radial-gradient(ellipse at 50% 42%, transparent 55%, rgba(0, 0, 0, .5) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, .35), transparent 18% 82%, rgba(0, 0, 0, .4));
+}
+
+/* —— 左侧 noel.js 代码 —— */
+.editor {
+  position: absolute; z-index: 2; left: 4.5%; top: 6.5%;
+  width: min(400px, 44vw); pointer-events: none;
+  font-size: 12.5px; line-height: 1.85;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, .8);
+}
+.ed-tab {
+  display: inline-block; font-size: 13px; color: #dfe4ec; letter-spacing: .5px;
+  padding-bottom: 6px; margin-bottom: 14px; position: relative;
+}
+.ed-tab:after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+  background: linear-gradient(90deg, var(--pink), rgba(255, 143, 184, 0));
+}
+.ed-row { display: flex; visibility: hidden }
+.ed-row.on { visibility: visible }
+.ed-num { width: 2ch; margin-right: 1.4em; text-align: right; color: #454c58; flex: none }
+.ed-body { white-space: pre; color: var(--ink) }
+.tk-kw { color: #ff6e96; font-style: normal }
+.tk-st { color: #ffb9d3; font-style: normal }
+.tk-cm { color: #5c6878; font-style: normal }
+.tk-id { color: var(--ink); font-style: normal }
+.tk-pn { color: #9aa3b0; font-style: normal }
+.caret {
+  display: inline-block; width: 8px; height: 1.05em; margin-left: 1px;
+  background: var(--pink-soft); vertical-align: -.18em;
+  animation: blink 1s steps(1) infinite;
+}
+@keyframes blink { 50% { opacity: 0 } }
+
+/* —— 右侧祝福 —— */
+.message {
+  position: absolute; z-index: 2; right: 6%; top: 20%;
+  width: min(430px, 40vw); pointer-events: none; text-align: left;
+}
+.msg-merry {
+  margin: 0; font-family: "Great Vibes", "Segoe Script", "Brush Script MT", "STKaiti", cursive; font-weight: 400;
+  font-size: clamp(44px, 5vw, 64px); line-height: 1.1; color: #f8edf3;
+  text-shadow: 0 0 18px rgba(255, 143, 184, .45), 0 0 60px rgba(255, 143, 184, .25);
+}
+.msg-merry span { opacity: 0; display: inline-block; filter: blur(6px); transform: translateY(8px) rotate(2deg); transition: opacity .6s, filter .6s, transform .6s }
+.msg-merry span.in { opacity: 1; filter: blur(0); transform: none }
+.msg-to {
+  margin-top: 20px; font-family: "Ma Shan Zheng", "KaiTi", "STKaiti", "楷体", cursive;
+  font-size: clamp(18px, 2vw, 25px); letter-spacing: 2px; color: var(--pink-soft);
+  opacity: 0; transform: translateY(10px); transition: opacity .8s, transform .8s;
+}
+.msg-to.in { opacity: 1; transform: none }
+.msg-lines { margin-top: 26px; font-family: "Ma Shan Zheng", "KaiTi", "STKaiti", "楷体", cursive; font-size: clamp(14px, 1.5vw, 18px); letter-spacing: .12em; line-height: 2.15; color: #f0e6ec }
+.msg-line { visibility: hidden; min-height: 2.15em }
+.msg-line.on { visibility: visible }
+
+/* —— 按钮 —— */
+.actions { position: absolute; z-index: 3; right: 5%; bottom: 5.5%; display: flex; gap: 12px }
+.ghost {
+  border: 1px solid rgba(255, 182, 200, .35); border-radius: 999px;
+  background: rgba(20, 10, 16, .35); color: var(--pink-soft);
+  padding: 9px 18px; font-size: 11px; letter-spacing: 3px; cursor: pointer;
+  transition: border-color .25s, box-shadow .25s, transform .25s;
+}
+.ghost:hover { border-color: rgba(255, 182, 200, .7); box-shadow: 0 0 24px rgba(255, 143, 184, .25); transform: translateY(-2px) }
+.ghost.off { opacity: .55; border-style: dashed }
+.ghost span { color: var(--pink) }
+.hidden { display: none }
+
+/* —— 加载 —— */
+.loading {
+  position: absolute; z-index: 5; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 14px;
+  background: #000; color: var(--pink-soft); transition: opacity .7s;
+}
+.loading.hidden { opacity: 0; pointer-events: none }
+.loading-star { font-size: 30px; color: var(--pink); animation: turn 2.4s linear infinite }
+.loading-text { font-size: 11px; letter-spacing: 6px }
+@keyframes turn { to { transform: rotate(360deg) } }
+
+@media (max-width: 760px) {
+  .editor { left: 6%; top: 4.5%; width: 62vw; font-size: 10px; line-height: 1.7 }
+  .ed-tab { font-size: 11px; margin-bottom: 8px }
+  .message { right: 7%; top: auto; bottom: 13%; width: 72vw }
+  .msg-merry { font-size: 34px }
+  .msg-lines { margin-top: 14px; line-height: 1.95 }
+  .actions { right: 6%; bottom: 4% }
+}
