@@ -1,8 +1,12 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#000000"><meta name="description" content="noel.js — 从一只礼物盒开始的粒子圣诞树：光之螺旋、星尘成树、丝带与爱心。">
-<title>noel.js · Merry Christmas</title>
+<meta name="theme-color" content="#000000">
+<meta name="description" content="NoelGreetings 是一个互动式圣诞祝福体验，融合沉浸式 3D 视觉效果、粒子动画与节日互动，为朋友传递温暖、快乐和真挚的节日祝福。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="NoelGreetings · Merry Christmas">
+<meta property="og:description" content="一个充满节日氛围的互动式圣诞祝福体验，用精美视觉效果与动画传递温暖和快乐。">
+<title>NoelGreetings · Merry Christmas</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Great+Vibes&family=JetBrains+Mono:wght@400;500&family=Ma+Shan+Zheng&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="./src/style.css">
@@ -24,16 +28,16 @@
 </script>
 </head><body>
 <main class="stage">
-  <canvas id="scene" aria-label="粒子圣诞树动画"></canvas>
+  <canvas id="scene" aria-label="NoelGreetings 圣诞祝福动画"></canvas>
   <div class="vignette"></div>
-  <section id="editor" class="editor" aria-label="noel.js 源码"></section>
+  <section id="editor" class="editor" aria-label="NoelGreetings 动画代码展示"></section>
   <section id="message" class="message" aria-label="圣诞祝福"></section>
   <div class="actions">
     <button id="musicButton" class="ghost" type="button" aria-label="切换背景音乐">♪ 音乐</button>
     <button id="skipButton" class="ghost" type="button">跳过 <span>✦</span></button>
     <button id="replayButton" class="ghost hidden" type="button">重播 <span>✦</span></button>
   </div>
-  <div class="loading" id="loading"><span class="loading-star">✦</span><span class="loading-text">noel.js</span></div>
+  <div class="loading" id="loading"><span class="loading-star">✦</span><span class="loading-text">NoelGreetings</span></div>
 </main>
 <script type="module" src="./src/main.js"></script>
 </body></html>
