@@ -1,15 +1,15 @@
-# noel.js · Merry Christmas
+# NoelGreetings · Merry Christmas
 
-**A cinematic particle Christmas tree, written as code.**
+**An interactive Christmas greeting experience made to share warmth and joy.**
 
-A browser-based holiday short film built with Three.js. On a dark stage, a glowing gift box opens, a spirit of light spirals upward, bursts into stardust, and gathers into a sparkling Christmas tree wrapped in a pink ribbon and crowned with a heart. The source code types itself on the left while a Christmas blessing appears on the right and snow begins to fall.
+NoelGreetings turns a simple Christmas wish into a memorable little surprise. It combines cinematic 3D visuals, particle animations, and festive interactions to help you share heartfelt holiday greetings with friends.
 
 ## Experience
 
-- A choreographed 3D sequence: gift opening, light spiral, particle burst, tree formation, ribbon, and heart
+- A choreographed 3D sequence: a gift box opens, a spiral of light rises, particles form a Christmas tree, and a pink ribbon and heart complete the scene
 - Interactive camera controls after the cinematic sequence
-- Synchronized code typing and Christmas greeting
-- Snowfall and optional synthesized Jingle Bells music
+- Synchronized code typing and a Christmas greeting
+- Snowfall and optional synthesized *Jingle Bells* music
 - Skip and replay controls
 - Reduced-motion support
 - Adaptive particle count for smaller screens and software-rendered GPUs
@@ -19,8 +19,8 @@ A browser-based holiday short film built with Three.js. On a dark stage, a glowi
 No build step, package installation, or backend is required. The project uses native JavaScript ES modules and an import map. Three.js r170 and its required addons are vendored locally.
 
 ```bash
-git clone https://github.com/Acrelate/demo-repository.git
-cd demo-repository
+git clone https://github.com/Acrelate/NoelGreetings.git
+cd NoelGreetings
 python -m http.server 8000
 ```
 
@@ -45,7 +45,7 @@ Google Fonts are loaded as an optional enhancement. If the network is unavailabl
 ├── src/
 │   ├── main.js      # scene, particles, camera choreography, master loop
 │   ├── timeline.js  # phase boundaries and typing schedules
-│   ├── ui.js        # code editor and blessing panel
+│   ├── ui.js        # code editor and greeting panel
 │   ├── music.js     # synthesized background music
 │   └── style.css
 ├── vendor/
@@ -55,9 +55,9 @@ Google Fonts are loaded as an optional enhancement. If the network is unavailabl
 └── vendor/THREE-LICENSE
 ```
 
-## Project history
+## Repository history
 
-This repository previously contained a lightweight organization demo. Its original commits remain in the Git history; this branch replaces the demo's current website with the Noel Cinematic experience.
+The repository was previously used for an organization demo. The current project replaces that demo with NoelGreetings; the earlier commits remain available in the Git history.
 
 ## License
 
