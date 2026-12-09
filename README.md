@@ -7,9 +7,12 @@ NoelGreetings turns a simple Christmas wish into a memorable little surprise. It
 ## Experience
 
 - A choreographed 3D sequence: a gift box opens, a spiral of light rises, particles form a Christmas tree, and a pink ribbon and heart complete the scene
+- Procedurally modeled props, built entirely in code: a rounded gift box with a hollow body, a full cross-wrap of satin ribbon, a plush bow, and two smaller presents under the tree
+- A fir tree grown from a branch skeleton, dressed in needle particles, glossy baubles, and a satin garland with chase-lit bulbs that light the needles around them
+- A volumetric particle heart with a heartbeat, snowfall, and a mirrored floor
 - Interactive camera controls after the cinematic sequence
 - Synchronized code typing and a Christmas greeting
-- Snowfall and optional synthesized *Jingle Bells* music
+- Optional synthesized *Jingle Bells* music
 - Skip and replay controls
 - Reduced-motion support
 - Adaptive particle count for smaller screens and software-rendered GPUs
@@ -31,11 +34,21 @@ Open http://localhost:8000.
 ## Tech stack
 
 - Three.js r170 — 3D rendering (vendored locally; no runtime CDN dependency)
-- EffectComposer and UnrealBloomPass — post-processing glow
-- Custom GLSL point shaders — particle effects, sparkle, and comet tail
+- EffectComposer and UnrealBloomPass — post-processing glow, followed by a custom output pass that applies ACES tone mapping and sRGB encoding with dithering
+- Custom GLSL shaders — star-dust and needle particles, satin, bulbs, light beam, snow
+- Procedural geometry and textures — rounded boxes, swept ribbon strips, an extruded heart, and a studio environment map; no external models or image assets
 - Native HTML, CSS, and JavaScript — no framework or build tooling
 
+The whole scene is a pure function of one master clock, so skip and replay only move time. Tree generation is seeded, which keeps the same tree shape at any particle budget: 54,000 particles on desktop GPUs and 15,000 on small screens or software renderers.
+
 Google Fonts are loaded as an optional enhancement. If the network is unavailable, the page falls back to system fonts; the 3D engine and application modules are served locally.
+
+## Debugging
+
+Append query parameters to `index.html` to inspect a specific moment:
+
+- `?t=15.9&pause` — load the scene frozen at 15.9 seconds
+- `?debug` — expose the renderer, scene, camera, and a `seek(t)` helper on `window.__noel`
 
 ## Project structure
 
@@ -43,7 +56,14 @@ Google Fonts are loaded as an optional enhancement. If the network is unavailabl
 .
 ├── index.html
 ├── src/
-│   ├── main.js      # scene, particles, camera choreography, master loop
+│   ├── main.js      # renderer, post-processing, star-dust pool, camera choreography, master loop
+│   ├── lib.js       # easing, seeded RNG, procedural textures and geometry helpers
+│   ├── gift.js      # gift boxes, bows, ribbons, light beam
+│   ├── tree.js      # branch skeleton, needle particles, trunk, baubles
+│   ├── ribbon.js    # satin garland and chase-lit bulbs
+│   ├── heart.js     # particle heart
+│   ├── snow.js      # snowfall and background stardust
+│   ├── stage.js     # gradient backdrop and floor reflections
 │   ├── timeline.js  # phase boundaries and typing schedules
 │   ├── ui.js        # code editor and greeting panel
 │   ├── music.js     # synthesized background music
