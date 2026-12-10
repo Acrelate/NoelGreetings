@@ -222,9 +222,10 @@ async function main() {
   console.log(`静态服务器 ${base}`);
   console.log(`Chrome: ${chrome}`);
 
+  const HEADFUL = process.env.NOEL_HEADFUL === "1";
   const browser = spawn(chrome, [
-    "--headless=new", "--no-sandbox", "--disable-gpu-sandbox", "--enable-unsafe-swiftshader",
-    "--use-angle=swiftshader", "--remote-allow-origins=*",
+    ...(HEADFUL ? [] : ["--headless=new", "--enable-unsafe-swiftshader", "--use-angle=swiftshader"]),
+    "--no-sandbox", "--disable-gpu-sandbox", "--remote-allow-origins=*",
     `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${PROFILE}`,
     "--window-size=1600,900", "--hide-scrollbars", "--mute-audio",
     "--autoplay-policy=no-user-gesture-required",
@@ -349,6 +350,24 @@ async function main() {
     check("同一 T 重复采样完全一致", deterministic.max === 0,
       `最大差 ${deterministic.max}${deterministic.field ? ` (${deterministic.field})` : ""}`);
 
+    const caretStable = await evaluate(cdp, `(async () => {
+      async function seek(t) {
+        window.__noel.seek(t);
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+      async function checkTyping(panel, firstTime, secondTime) {
+        await seek(firstTime);
+        const caret = document.querySelector(panel + " .caret");
+        const before = caret?.parentElement.textContent;
+        await seek(secondTime);
+        return caret && caret === document.querySelector(panel + " .caret")
+          && caret.parentElement.textContent.length > before.length;
+      }
+      return await checkTyping("#editor", 2.85, 3.1)
+        && await checkTyping("#message", 23, 23.2);
+    })()`);
+    check("代码和祝福语在逐字更新时复用光标节点", caretStable);
+
     /* ————— 6. ?t=2.4&pause 定格一致 ————— */
     console.log("\n[6] 定格参数与实时播放一致");
     const live24 = await evaluate(cdp, "window.__noel.sample(2.4)");
@@ -366,17 +385,18 @@ async function main() {
     const { cdp: cdpSkip } = await openTarget(cdpPort, base + "?debug");
     pages.push(cdpSkip);
     await waitBoot(cdpSkip);
-    await sleep(700);
+    const skipReady = await waitUntil(cdpSkip,
+      "!document.querySelector('#skipButton').classList.contains('hidden')", 8000);
     await evaluate(cdpSkip, "document.querySelector('#skipButton').click()");
     const skipHidden = await waitUntil(cdpSkip,
-      "window.__noel.T >= 19.7 && document.querySelector('#skipButton').classList.contains('hidden')", 8000);
+      "window.__noel.T >= 19.7 && window.__noel.pool.visible && document.querySelector('#skipButton').classList.contains('hidden')", 8000);
     const skipped = await evaluate(cdpSkip, `(() => ({
       T: window.__noel.T,
       skip: document.querySelector('#skipButton').classList.contains('hidden'),
       replay: document.querySelector('#replayButton').classList.contains('hidden'),
       pool: window.__noel.pool.visible,
     }))()`);
-    check("跳过直达终章（重播按钮按时间线在 32s 后出现）", skipHidden && skipped.T >= 19.7 && skipped.T < 21 && skipped.skip && skipped.pool,
+    check("跳过直达终章（重播按钮按时间线在 32s 后出现）", skipReady && skipHidden && skipped.T >= 19.7 && skipped.T < 21 && skipped.skip && skipped.pool,
       `T=${skipped.T.toFixed(2)} skipHidden=${skipped.skip} replayHidden=${skipped.replay}`);
     // 把时间线推到 32s 附近，验证重播按钮出现，点击后时间线归零
     await evaluate(cdpSkip, "window.__noel.seek(31.9)");
@@ -428,15 +448,21 @@ async function main() {
     check("截图输出完成", SHOTS.length === 9, `${SHOTS.length} 张桌面 + 1 张手机`);
 
     /* ————— 10. 性能 ————— */
-    console.log("\n[10] 帧耗时（真实播放，headless SwiftShader）");
+    console.log(`\n[10] 帧耗时（真实播放，${HEADFUL ? "headful GPU" : "headless SwiftShader"}）`);
     const { cdp: cdpPerf } = await openTarget(cdpPort, base + "?debug");
     pages.push(cdpPerf);
     await waitBoot(cdpPerf);
-    const t0 = Date.now();
-    while (Date.now() - t0 < 30000) {
-      if (await evaluate(cdpPerf, "window.__noel.T > 11.2")) break;
-      await sleep(250);
-    }
+    const renderResources = `(() => {
+      const { memory, programs } = window.__noel.renderer.info;
+      return { programs: programs.length, geometries: memory.geometries };
+    })()`;
+    const warmed = await evaluate(cdpPerf, renderResources);
+    const reachedMessage = await waitUntil(cdpPerf, "window.__noel.T >= 24", 55000);
+    const played = await evaluate(cdpPerf, renderResources);
+    check("播放至祝福语阶段", reachedMessage);
+    check("预热后播放未新增着色器程序或几何缓冲",
+      warmed.programs === played.programs && warmed.geometries === played.geometries,
+      `程序 ${warmed.programs} → ${played.programs}，几何 ${warmed.geometries} → ${played.geometries}`);
     const perf = await evaluate(cdpPerf, `(() => ({
       frames: window.__noel.perf.frames,
       samples: [2.8, 10.5, 12.0, 14.0].map(t => ({ t, ms: window.__noel.sample(t).ms })),
@@ -453,14 +479,19 @@ async function main() {
       return { n: s.length, avg: s.reduce((x, y) => x + y, 0) / s.length, p50: q(.5), p95: q(.95), max: s[s.length - 1] };
     };
     const windows = {
-      idle: stat(win(1, 2.4)), open: stat(win(2.4, 3.7)),
+      idle: stat(win(0, 2.4)), open: stat(win(2.4, 3.7)),
       spiral: stat(win(3.7, 9.7)), scatter: stat(win(9.7, 11.1)),
+      gather: stat(win(11.1, 12.7)), form: stat(win(12.7, 15.9)),
+      ribbon: stat(win(15.9, 18.5)), heart: stat(win(18.5, 19.7)),
+      message: stat(win(19.7, 24)),
     };
     for (const [name, s] of Object.entries(windows)) {
       if (s) console.log(`  ${name.padEnd(8)} n=${String(s.n).padStart(3)} avg=${s.avg.toFixed(1)}ms p50=${s.p50.toFixed(1)} p95=${s.p95.toFixed(1)} max=${s.max.toFixed(1)}`);
     }
     console.log(`  GPU: ${perf.gpu}  视口: ${perf.size.join("×")}`);
     console.log(`  单帧 CPU 采样: ${perf.samples.map(s => `${s.t}s=${s.ms.toFixed(2)}ms`).join("  ")}`);
+    const spikes = [...perf.frames].sort((a, b) => b[0] - a[0]).slice(0, 6);
+    console.log(`  最长帧: ${spikes.map(([ms, t]) => `${ms.toFixed(0)}ms@${t.toFixed(2)}s`).join("  ")}`);
     check("性能数据已采集", Object.values(windows).some(Boolean));
 
     /* ————— 报告 ————— */

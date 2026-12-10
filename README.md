@@ -64,9 +64,9 @@ node tests/run-tests.mjs
 
 The suite checks that the scene starts without script errors, that the open/close boundaries (2.4 s, 3.7 s, 10.3 s, 12.5 s) and the full 2.2–13.0 s range are continuous, that the lid never overshoots, that identical `T` values produce identical states, that `?t=2.4&pause` matches live playback, and that skip/replay still work. It also writes 10 screenshots and per-phase frame timings to `tests/artifacts/` (gitignored).
 
-Headless Chrome falls back to SwiftShader here, so the absolute frame times are software-renderer numbers, not desktop-GPU numbers. Use them to compare phases or before/after runs; the same report includes the CPU time of `updateScene(t)` so animation-side cost can be separated from rasterization.
+Headless Chrome falls back to SwiftShader here, so the absolute frame times are software-renderer numbers, not desktop-GPU numbers. Use them to compare phases or before/after runs; the same report includes the CPU time of `updateScene(t)` so animation-side cost can be separated from rasterization. Set `NOEL_HEADFUL=1` to launch a visible Chrome window with the real GPU; that path uses the full 54,000-particle desktop budget and held 16.7 ms p50 across idle/open/spiral/scatter on the RTX 5070 test machine.
 
-Requirements: Node.js 22+ (global `WebSocket`) and Chrome/Edge. Set `CHROME_PATH` if the browser is not in a standard location. `NOEL_SHOTS_ONLY=1` captures screenshots only, and `NOEL_ROOT` / `NOEL_ARTIFACTS` point the server and output at another checkout — useful for before/after comparisons.
+Requirements: Node.js 22+ (global `WebSocket`) and Chrome/Edge. Set `CHROME_PATH` if the browser is not in a standard location. `NOEL_SHOTS_ONLY=1` captures screenshots only, `NOEL_HEADFUL=1` runs headful with hardware GPU, and `NOEL_ROOT` / `NOEL_ARTIFACTS` point the server and output at another checkout — useful for before/after comparisons.
 
 ## Project structure
 

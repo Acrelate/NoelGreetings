@@ -28,7 +28,7 @@ function tokenize(src) {
   return out;
 }
 
-function renderTokens(tokens, n, caret) {
+function renderTokens(tokens, n) {
   let html = "", left = n;
   for (const tk of tokens) {
     if (left <= 0) break;
@@ -36,20 +36,21 @@ function renderTokens(tokens, n, caret) {
     html += `<i class="tk-${tk.c}">${esc(tk.t.slice(0, take))}</i>`;
     left -= take;
   }
-  if (caret) html += '<span class="caret"></span>';
   return html;
 }
 
 export function createEditor(root) {
   const tab = document.createElement("div"); tab.className = "ed-tab"; tab.textContent = "noel.js";
   const code = document.createElement("div"); code.className = "ed-code";
+  const caret = document.createElement("span"); caret.className = "caret";
   root.append(tab, code);
   const rows = CODE_LINES.map(l => {
     const row = document.createElement("div"); row.className = "ed-row";
     const num = document.createElement("span"); num.className = "ed-num"; num.textContent = l.no;
     const body = document.createElement("span"); body.className = "ed-body";
+    const text = document.createElement("span"); body.append(text);
     row.append(num, body); code.append(row);
-    return { row, body, tokens: tokenize(l.src), len: l.src.length, start: l.t, cps: l.cps, chars: -1, caret: false, n: 0 };
+    return { row, body, text, tokens: tokenize(l.src), len: l.src.length, start: l.t, cps: l.cps, chars: -1, n: 0 };
   });
 
   function sync(T) {
@@ -59,14 +60,16 @@ export function createEditor(root) {
     });
     const typing = rows.findIndex(r => r.n > 0 && r.n < r.len);
     const current = rows.reduce((acc, r, i) => r.n > 0 ? i : acc, -1);
-    rows.forEach((r, i) => {
+    rows.forEach(r => {
       r.row.classList.toggle("on", T >= r.start && (r.n > 0 || r.len === 0));
-      const want = i === typing || (typing < 0 && i === current && current >= 0);
-      if (r.n !== r.chars || want !== r.caret) {
-        r.chars = r.n; r.caret = want;
-        r.body.innerHTML = renderTokens(r.tokens, r.n, want);
+      if (r.n !== r.chars) {
+        r.chars = r.n;
+        r.text.innerHTML = renderTokens(r.tokens, r.n);
       }
     });
+    const active = rows[typing >= 0 ? typing : current]?.body;
+    if (active && caret.parentNode !== active) active.append(caret);
+    if (!active) caret.remove();
   }
   return { sync };
 }
@@ -79,10 +82,11 @@ export function createMessage(root) {
   });
   const to = document.createElement("div"); to.className = "msg-to"; to.textContent = "TO:亲爱的你";
   const list = document.createElement("div"); list.className = "msg-lines";
+  const caret = document.createElement("span"); caret.className = "caret";
   const rows = BLESSING_LINES.map(src => {
     const row = document.createElement("div"); row.className = "msg-line";
     const body = document.createElement("span"); row.append(body); list.append(row);
-    return { row, body, len: src.length, chars: -1, caret: false };
+    return { row, body, len: src.length, chars: -1 };
   });
   root.append(merry, to, list);
 
@@ -97,12 +101,14 @@ export function createMessage(root) {
     const typing = rows.findIndex(r => r.n > 0 && r.n < r.len);
     rows.forEach((r, i) => {
       r.row.classList.toggle("on", r.n > 0);
-      const caret = i === typing; // 光标只出现在正在打字的那一行
-      if (r.n !== r.chars || caret !== r.caret) {
-        r.chars = r.n; r.caret = caret;
-        r.body.innerHTML = esc(BLESSING_LINES[i].slice(0, r.n)) + (caret ? '<span class="caret"></span>' : "");
+      if (r.n !== r.chars) {
+        r.chars = r.n;
+        r.body.textContent = BLESSING_LINES[i].slice(0, r.n);
       }
     });
+    const active = rows[typing]?.row;
+    if (active && caret.parentNode !== active) active.append(caret);
+    if (!active) caret.remove();
   }
   return { sync };
 }

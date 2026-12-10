@@ -121,23 +121,47 @@ export function treeTargets(count, TREE, { seed = 1225, avoid = [] } = {}) {
 // 星尘 / 针叶共用的点精灵着色器。uForm = 0 是柔亮的星尘；随成树进度逐粒子变为
 // 沿枝条方向拉长的针叶、霜点与星芒，并被灯串（uBulb：xyz 位置、w 亮度）逐点照亮。
 // uMirror = 1 时作为地面倒影绘制（整体压暗、越高越淡）。
-export function needleMaterial({ bulbs, pixelRatio, mirror = false }) {
+export function needleMaterial({ bulbs, pixelRatio, mirror = false, end, treeZ = 0 }) {
   return new THREE.ShaderMaterial({
     defines: { NB: bulbs.length },
     uniforms: {
       uTime: { value: 0 }, uPx: { value: pixelRatio }, uScale: { value: 700 }, uFade: { value: 1 },
-      uForm: { value: 0 }, uMirror: { value: mirror ? 1 : 0 }, uBulb: { value: bulbs },
+      uForm: { value: 0 }, uS2: { value: 0 }, uG2: { value: 0 },
+      uEnd: { value: end }, uTreeZ: { value: treeZ }, uRibbonLit: { value: false },
+      uMirror: { value: mirror ? 1 : 0 }, uBulb: { value: bulbs },
     },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
       attribute vec3 aColor; attribute float aSize; attribute float aSeed; attribute float aDelay;
-      attribute vec3 aDir; attribute float aKind;
-      uniform float uTime, uPx, uScale, uFade, uForm, uMirror;
+      attribute vec3 aDir; attribute float aKind; attribute vec3 aDisk, aBlob;
+      uniform float uTime, uPx, uScale, uFade, uForm, uS2, uG2, uTreeZ, uMirror;
+      uniform vec3 uEnd;
+      uniform bool uRibbonLit;
       uniform vec4 uBulb[NB];
       varying vec3 vC; varying float vA; varying vec2 vDir; varying float vKind, vStretch, vK;
+      float easeInOutCubic(float t){ return t < .5 ? 4. * t * t * t : 1. - pow(-2. * t + 2., 3.) / 2.; }
       void main(){
-        vec3 p = position;
+        // 星尘位置在顶点着色器里按 uS2/uG2/uForm 解析求值：
+        // 与 CPU 端逐粒子计算完全一致，但把 5.4 万次/帧的 JS 循环降为零，也省掉每帧 650KB 的顶点上传。
         float k = clamp((uForm - aDelay * .45) / .55, 0., 1.);   // 与 CPU 端一致的错峰权重：0 星尘 → 1 针叶
+        vec3 p = position;
+        if (k < 1.) {
+          p = mix(uEnd, aDisk, uS2);                  // 礼物盒口 → 星盘
+          if (uG2 > 0.) {
+            float ga = (1. - uG2) * 2.4;
+            float gca = cos(ga), gsa = sin(ga);
+            float rx = aBlob.x * gca - (aBlob.z - uTreeZ) * gsa;
+            float rz = uTreeZ + aBlob.x * gsa + (aBlob.z - uTreeZ) * gca;
+            p = mix(p, vec3(rx, aBlob.y, rz), uG2);    // 星盘 → 旋涡光云
+          }
+          if (k > 0.) {
+            float f = easeInOutCubic(k);
+            float fa = (1. - f) * 1.9;
+            float trx = position.x * cos(fa) - (position.z - uTreeZ) * sin(fa);
+            float trz = uTreeZ + position.x * sin(fa) + (position.z - uTreeZ) * cos(fa);
+            p = mix(p, vec3(trx, position.y, trz), f); // 光云 → 树
+          }
+        }
         p.x += sin(uTime * .8 + p.y * .7 + aSeed) * .014 * k;     // 成树后随风轻摆
         p.z += cos(uTime * .6 + p.y * .5 + aSeed * 1.7) * .014 * k;
         vec4 mv = modelViewMatrix * vec4(p, 1.);
@@ -150,9 +174,11 @@ export function needleMaterial({ bulbs, pixelRatio, mirror = false }) {
         float pulse = pow(max(0., sin(uTime * (.7 + fract(aSeed * .37) * .9) + aSeed * 5.1)), 10.);
         // 灯串照明：越靠近灯泡越亮，暖白与粉两种色温交替
         vec3 tint = vec3(0.);
-        for (int i = 0; i < NB; i++) {
-          vec3 d = uBulb[i].xyz - p;
-          tint += mix(vec3(1., .84, .74), vec3(1., .6, .82), step(.5, fract(float(i) * .618))) * (uBulb[i].w / (1. + dot(d, d) * 70.));
+        if (uRibbonLit && aKind < 1.5) {
+          for (int i = 0; i < NB; i++) {
+            vec3 d = uBulb[i].xyz - p;
+            tint += mix(vec3(1., .84, .74), vec3(1., .6, .82), step(.5, fract(float(i) * .618))) * (uBulb[i].w / (1. + dot(d, d) * 70.));
+          }
         }
         // 星尘形态：银白 / 浅粉两色的柔圆亮点
         vec3 dustC = mix(vec3(1., .94, .97), vec3(1., .66, .82), step(.55, fract(aSeed * .37))) * (.5 + .6 * (tw + pulse * 1.3)) * uFade;

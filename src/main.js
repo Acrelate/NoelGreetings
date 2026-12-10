@@ -38,7 +38,7 @@ const softwareGPU = /swiftshader|llvmpipe|software|basic render/i.test(gpuName);
 const lowEnd = softwareGPU || Math.min(innerWidth, innerHeight) < 700;
 const COUNT = lowEnd ? 15000 : 54000, BULBS = lowEnd ? 28 : 84;
 // 软件渲染没有 GPU 可用：降低内部分辨率换帧率（画面略糊，但不会卡成幻灯片）
-renderer.setPixelRatio(softwareGPU ? .6 : Math.min(devicePixelRatio, 1.75));
+renderer.setPixelRatio(softwareGPU ? .5 : Math.min(devicePixelRatio, 1.75));
 const px = renderer.getPixelRatio();
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -127,7 +127,9 @@ mirror.add(gifts.group);
 
 /* ————— 光之精灵（螺旋飞行的彗星头）————— */
 
-const comet = new THREE.Group(); comet.visible = false; scene.add(comet);
+// 彗星组常驻场景：组里的 PointLight 如果随 visible 切换，会在 3.7s 改变灯光数量，
+// 迫使所有受光材质重新编译 shader（实测约 1.3s 的卡顿）。常驻 + intensity 0 即可避免。
+const comet = new THREE.Group(); scene.add(comet);
 const cometCore = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTex, color: 0xfff2f7, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
 const cometHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xffb9d3, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
 comet.add(cometCore, cometHalo);
@@ -136,6 +138,7 @@ comet.add(cometLight);
 // 全程一条连续螺旋（解析公式，绝无断点）：起步一圈又大又平，随后逐圈收紧、
 // 快速爬升 —— 正是“回旋后螺旋上升”的观感；镜头跟随抬头，螺旋清晰可读。
 const SPIRAL = { a0: Math.PI * 1.5, turns: 3.1, r0: 4.3, r1: .8, y0: 1.15, y1: 7.95 };
+const COMET_START = PHASE.spiral.start - .05;
 function cometPos(s, out) {
   const t = clamp01(s);
   const a = SPIRAL.a0 + easeInOutCubic(t) * SPIRAL.turns * Math.PI * 2;
@@ -253,7 +256,7 @@ mirror.add(tree.group);
 /* ————— 星尘主池：爆散 → 聚拢 → 成树（针叶）————— */
 
 const pos = new Float32Array(targets.pos), colArr = targets.col, sizeArr = targets.size, seedArr = targets.seed;
-const disk = new Float32Array(COUNT * 3), blob = new Float32Array(COUNT * 3), treePos = targets.pos, delay = targets.delay;
+const disk = new Float32Array(COUNT * 3), blob = new Float32Array(COUNT * 3), delay = targets.delay;
 {
   const rng = createRng(88);
   for (let i = 0; i < COUNT; i++) {
@@ -267,57 +270,30 @@ const disk = new Float32Array(COUNT * 3), blob = new Float32Array(COUNT * 3), tr
     blob[i3] = rng.gauss() * 1.5;
     blob[i3 + 1] = 3.3 + rng.gauss() * .95;
     blob[i3 + 2] = TREE.z + rng.gauss() * 1.5;
-    pos[i3] = END.x; pos[i3 + 1] = END.y; pos[i3 + 2] = END.z;
   }
 }
 
 const poolGeo = new THREE.BufferGeometry();
-poolGeo.setAttribute("position", new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+poolGeo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
 poolGeo.setAttribute("aColor", new THREE.BufferAttribute(colArr, 3));
 poolGeo.setAttribute("aSize", new THREE.BufferAttribute(sizeArr, 1));
 poolGeo.setAttribute("aSeed", new THREE.BufferAttribute(seedArr, 1));
 poolGeo.setAttribute("aKind", new THREE.BufferAttribute(targets.kind, 1));
 poolGeo.setAttribute("aDir", new THREE.BufferAttribute(targets.dir, 3));
 poolGeo.setAttribute("aDelay", new THREE.BufferAttribute(delay, 1));
+poolGeo.setAttribute("aDisk", new THREE.BufferAttribute(disk, 3));
+poolGeo.setAttribute("aBlob", new THREE.BufferAttribute(blob, 3));
 
-const poolMats = [needleMaterial({ bulbs: ribbon.light, pixelRatio: px }), needleMaterial({ bulbs: ribbon.light, pixelRatio: px, mirror: true })];
+const poolMats = [
+  needleMaterial({ bulbs: ribbon.light, pixelRatio: px, end: END, treeZ: TREE.z }),
+  needleMaterial({ bulbs: ribbon.light, pixelRatio: px, end: END, treeZ: TREE.z, mirror: true }),
+];
 const pool = new THREE.Points(poolGeo, poolMats[0]);
 pool.frustumCulled = false; pool.visible = false; pool.renderOrder = 2;
 scene.add(pool);
 const poolTwin = new THREE.Points(poolGeo, poolMats[1]);   // 地面倒影
 poolTwin.frustumCulled = false; poolTwin.renderOrder = 2;
 mirror.addTwin(pool, poolTwin);
-
-function updatePool(T) {
-  const s2 = easeOutCubic(phaseT(PHASE.scatter, T));
-  const g2 = easeInOutCubic(phaseT(PHASE.gather, T));
-  const formT = phaseT(PHASE.form, T);
-  const ga = (1 - g2) * 2.4, gca = Math.cos(ga), gsa = Math.sin(ga);
-  const cz = TREE.z;
-  for (let i = 0; i < COUNT; i++) {
-    const i3 = i * 3;
-    let x = END.x + (disk[i3] - END.x) * s2;
-    let y = END.y + (disk[i3 + 1] - END.y) * s2;
-    let z = END.z + (disk[i3 + 2] - END.z) * s2;
-    if (g2 > 0) { // 盘 → 光云，带旋涡
-      const bx = blob[i3], bz = blob[i3 + 2];
-      const rx = bx * gca - (bz - cz) * gsa;
-      const rz = cz + bx * gsa + (bz - cz) * gca;
-      x += (rx - x) * g2; y += (blob[i3 + 1] - y) * g2; z += (rz - z) * g2;
-    }
-    const w = clamp01((formT - delay[i] * .45) / .55);
-    if (w > 0) { // 光云 → 树，逐粒子错峰旋入
-      const f = easeInOutCubic(w);
-      const fa = (1 - f) * 1.9, fca = Math.cos(fa), fsa = Math.sin(fa);
-      const tx = treePos[i3], tz = treePos[i3 + 2];
-      const rx2 = tx * fca - (tz - cz) * fsa;
-      const rz2 = cz + tx * fsa + (tz - cz) * fca;
-      x += (rx2 - x) * f; y += (treePos[i3 + 1] - y) * f; z += (rz2 - z) * f;
-    }
-    pos[i3] = x; pos[i3 + 1] = y; pos[i3 + 2] = z;
-  }
-  poolGeo.attributes.position.needsUpdate = true;
-}
 
 /* ————— 树尖爱心 ————— */
 
@@ -380,19 +356,11 @@ if (!Number.isNaN(tParam)) T = tParam;
 const paused = qs.has("pause");
 if (paused || reduceMotion) skipBtn.classList.add("hidden");
 
-if (T >= PHASE.scatter.start) updatePool(T);
-if (T >= UNLOCK_AT) { // 直接从终章进入（如 reduce-motion 或调试参数）时先摆好机位
-  sampleCamera(T);
-  camera.position.copy(camPos);
-  camera.lookAt(camLook);
-}
 let unlocked = false;
 let freeCam = false;
 
 skipBtn.addEventListener("click", () => {
-  const jumped = T < SHOW_END;
-  T = Math.max(T, SHOW_END);
-  if (jumped) updatePool(T); // 跳过时把星尘直接落到成树终态（否则粒子会停留在跳过前的位置）
+  T = Math.max(T, SHOW_END); // 星尘位置由 uS2/uG2/uForm 在着色器里解析求值，跳过后自然落到成树终态
 });
 replayBtn.addEventListener("click", () => {
   T = 0; unlocked = false;
@@ -425,8 +393,8 @@ function updateScene(T) {
 
   /* 光之精灵与彗尾 */
   const tS = phaseT(PHASE.spiral, T);
-  const cometActive = T >= PHASE.spiral.start - .05 && T < PHASE.spiral.end;
-  comet.visible = cometActive; trailBand.visible = cometActive;
+  const cometActive = T >= COMET_START && T < PHASE.spiral.end;
+  trailBand.visible = cometActive;
   if (cometActive) {
     const s = easeInOutCubic(tS);
     cometPos(s, tmp);
@@ -441,9 +409,10 @@ function updateScene(T) {
     cometLight.intensity = 9 * op;
     trailBand.material.uniforms.uHead.value = s;
   } else {
+    cometCore.material.opacity = 0; cometHalo.material.opacity = 0;
     cometLight.intensity = 0;
   }
-  trail.visible = T < PHASE.scatter.end + 2;   // 粒子最多存活 1.45s，之后不必再画
+  trail.visible = T >= PHASE.spiral.start && T < PHASE.spiral.end + 1.45;
   trailMat.uniforms.uTime.value = T;
 
   /* 星尘主池 */
@@ -451,11 +420,14 @@ function updateScene(T) {
   pool.visible = T >= PHASE.scatter.start - .01;
   poolTwin.visible = pool.visible;
   if (pool.visible) {
+    const s2 = easeOutCubic(phaseT(PHASE.scatter, T));
+    const g2 = easeInOutCubic(phaseT(PHASE.gather, T));
     for (const m of poolMats) {
       m.uniforms.uTime.value = T; m.uniforms.uForm.value = formT;
+      m.uniforms.uS2.value = s2; m.uniforms.uG2.value = g2;
+      m.uniforms.uRibbonLit.value = T > PHASE.ribbon.start;
       m.uniforms.uFade.value = .35 + .65 * clamp01((T - PHASE.scatter.start) / 1.2);
     }
-    if (T <= PHASE.form.end + .15) updatePool(T);
   }
 
   flashAt(flashBurst, clamp01(phaseT(PHASE.scatter, T) / .7), 8, END);
@@ -505,16 +477,7 @@ function updateCamera(T) {
   }
 }
 
-function animate() {
-  requestAnimationFrame(animate);
-  const raw = clock.getDelta();
-  const dt = Math.min(raw, .25); // 单帧最多推进 250ms，避免切标签或编译着色器后画面瞬移；正常帧率不受影响
-  if (!paused) T += dt;
-  if (perfOn) {
-    perf.frames.push([raw * 1000, T]);
-    if (perf.frames.length > 2400) perf.frames.shift();
-  }
-
+function renderFrame() {
   editor.sync(T);
   message.sync(T);
   skipBtn.classList.toggle("hidden", paused || !(T > .6 && T < SHOW_END - .3));
@@ -524,7 +487,54 @@ function animate() {
   updateCamera(T);
   composer.render();
 }
-animate();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const raw = clock.getDelta();
+  const dt = Math.min(raw, .25); // 单帧最多推进 250ms，避免切标签后画面瞬移
+  if (!paused) T += dt;
+  if (perfOn) {
+    perf.frames.push([raw * 1000, T]);
+    if (perf.frames.length > 2400) perf.frames.shift();
+  }
+  renderFrame();
+}
+// 用实际的 HDR 管线预热各阶段首次出现的光效。光带早于彗尾粒子，
+// 丝带完成后牵引光会关闭，终章也可能通过“跳过”直接进入。
+for (const warmupT of [
+  0, PHASE.open.start + .4, COMET_START, PHASE.spiral.start + .5,
+  PHASE.scatter.start + .25, PHASE.form.end, PHASE.ribbon.start + .3,
+  PHASE.heart.start + .3, SHOW_END + .5,
+]) {
+  updateScene(warmupT);
+  updateCamera(warmupT);
+  composer.render();
+}
+// 等首批绘制完成再启动时钟，避免驱动的首次绘制开销进入播放阶段。
+renderer.getContext().finish();
+if (T >= UNLOCK_AT) { // 直接从终章进入时，恢复对应的机位和轨道中心
+  sampleCamera(T);
+  camera.position.copy(camPos);
+  camera.lookAt(camLook);
+}
+if (softwareGPU) {
+  renderFrame();
+  loading.remove();
+  // 先呈现静止的开场画面，等浏览器完成首次合成再启动时间线。
+  const revealedAt = performance.now();
+  let previousFrame = revealedAt;
+  requestAnimationFrame(function waitForFirstPaint(now) {
+    const elapsed = now - revealedAt;
+    if (elapsed >= 2000 || (elapsed >= 120 && now - previousFrame <= 50)) animate();
+    else {
+      previousFrame = now;
+      requestAnimationFrame(waitForFirstPaint);
+    }
+  });
+} else {
+  setTimeout(() => loading.classList.add("hidden"), 900);
+  animate();
+}
 
 addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight;
@@ -532,10 +542,8 @@ addEventListener("resize", () => {
   backdrop.resize(camera.aspect);
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
-  bloom.setSize(innerWidth, innerHeight);
 });
 
-setTimeout(() => loading.classList.add("hidden"), 900);
 window.__noelBooted = true; // 供加载提示脚本确认 3D 引擎已就绪
 window.__debugComet = s => { // 调试探针：采样彗星轨迹
   const v = cometPos(s, new THREE.Vector3());
