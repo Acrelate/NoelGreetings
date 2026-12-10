@@ -2,7 +2,7 @@
 // 全部程序化几何；所有姿态都是主时钟 T 的纯函数（跳过 / 重播只需改写 T）。
 
 import * as THREE from "three";
-import { roundedBox, stripGeo, mergeGeos, clamp01, phaseT, easeOutCubic, easeInOutCubic, easeInOutSine, easeOutBack, smoothstep, createRng } from "./lib.js";
+import { roundedBox, stripGeo, mergeGeos, clamp01, phaseT, easeInOutCubic, easeInOutSine, easeOutBack, smoothstep, createRng } from "./lib.js";
 import { PHASE } from "./timeline.js";
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -210,37 +210,61 @@ export function createGifts(softTex, pixelRatio = 1) {
 
   function update(T) {
     /* 主礼物：浮现 → 开盖悬浮 → 落回 */
-    const tIn = clamp01(T / .9), tOpen = phaseT(PHASE.open, T), eo = easeInOutCubic(tOpen);
+    const tIn = clamp01(T / .9), tOpen = phaseT(PHASE.open, T);
     hero.group.scale.setScalar(Math.max(easeOutBack(tIn), .001));
-    const back = easeInOutCubic(clamp01((T - BACK[0]) / (BACK[1] - BACK[0])));
-    const k = eo * (1 - back);
-    hero.lid.position.set(HOVER.x * k, hero.h + HOVER.y * easeOutBack(tOpen) * (1 - back) + Math.sin(T * 1.9) * .05 * k, 0);
+
+    // 开盖量：开盖进度 × (1 - 落盖进度)。开、落都用同一条 S 形曲线，
+    // 所以盒盖的位置、旋转、灯光和透明度在 2.4s 起步与 12.5s 收尾处都是连续的。
+    // 垂直位移和水平/旋转共用 openP（不再用 easeOutBack），盒盖不会先冲过头再弹回。
+    const openP = easeInOutCubic(tOpen) * (1 - easeInOutCubic(clamp01((T - BACK[0]) / (BACK[1] - BACK[0]))));
+    const k = openP;
+    hero.lid.position.set(HOVER.x * k, hero.h + HOVER.y * k + Math.sin(T * 1.9) * .05 * k, 0);
     hero.lid.rotation.set(HOVER.rx * k + Math.sin(T * 1.3) * .03 * k, 0, HOVER.rz * k + Math.sin(T * 1.1) * .04 * k);
-    const settle = T - BACK[1];   // 落回后余震一下
+    const settle = T - BACK[1];   // 落回后余震一下（12.5s 处从 0 起振，不产生跳变）
     if (settle > 0) hero.lid.rotation.z += Math.sin(settle * 16) * .04 * Math.exp(-settle * 5);
 
-    const closed = T < PHASE.open.start || T >= BACK[1];
-    light.intensity = T < PHASE.open.start
-      ? (1.1 + Math.sin(T * 2.6) * .25) * tIn
-      : closed ? .9 + Math.sin(T * 2.4) * .15 : 3.2 + Math.sin(T * 3.1) * .8;
-    bowLight.intensity = 1.3 * tIn * (closed ? 1 : .45);
-    innerGlow.material.opacity = closed ? 0 : .5;
+    // 所有光效都在“合盖值”和“开盖值”之间按 openP 连续插值，不再按阶段布尔切换。
+    const lightClosed = 1.1 + Math.sin(T * 2.6) * .25;
+    const lightOpen = 3.2 + Math.sin(T * 3.1) * .8;
+    light.intensity = tIn * (lightClosed + (lightOpen - lightClosed) * openP);
+    bowLight.intensity = 1.3 * tIn * (1 - .55 * openP);
+    innerGlow.material.opacity = .42 * openP;
     innerGlow.scale.set(1.5 + Math.sin(T * 5) * .06, 1, 1);
-    // 光柱：开盖时升起，星尘爆散后收束
-    const beamOn = Math.min(1, (T - PHASE.open.start) / .9) * (1 - clamp01((T - PHASE.scatter.start + .3) / 1));
-    beamMat.uniforms.uOp.value = T < PHASE.open.start ? 0 : beamOn * (.1 + Math.sin(T * 4) * .02);
+
+    // 光柱：开盖时升起，星尘爆散后收束（clamp01 让 2.4s 之前严格为 0，避免负值）
+    const beamOn = clamp01((T - PHASE.open.start) / .9) * (1 - clamp01((T - PHASE.scatter.start + .3) / 1));
+    beamMat.uniforms.uOp.value = beamOn * (.1 + Math.sin(T * 4) * .02);
     sparks.visible = beamOn > 0;
     sparkMat.uniforms.uTime.value = T; sparkMat.uniforms.uOn.value = beamOn;
 
     const nearFade = T < PHASE.spiral.start ? 1 : 1 - .82 * easeInOutSine(phaseT(PHASE.spiral, T));
     const breathe = Math.sin(T * 2.6);
-    halo.material.opacity = tIn * (T < PHASE.open.start ? .3 + breathe * .06 : (.38 + Math.sin(T * 2.4) * .06)) * nearFade;
-    haloCore.material.opacity = tIn * (T < PHASE.open.start ? .34 + breathe * .06 : .4) * nearFade;
-    groundGlow.material.opacity = tIn * (T < PHASE.open.start ? .36 + breathe * .06 : (.46 + Math.sin(T * 2.2) * .06)) * (closed ? 1 : 1.2) * (T < PHASE.spiral.start ? 1 : nearFade);
-    ringWave.scale.setScalar(.4 + easeOutCubic(tOpen) * 4.2);
-    ringWave.material.opacity = tOpen > 0 && tOpen < 1 ? Math.pow(1 - tOpen, 1.6) * .3 : 0;
+    const haloPre = .3 + breathe * .06, haloPost = .38 + Math.sin(T * 2.4) * .06;
+    const corePre = .34 + breathe * .06, corePost = .4;
+    const groundPre = .36 + breathe * .06, groundPost = .46 + Math.sin(T * 2.2) * .06;
+    halo.material.opacity = tIn * (haloPre + (haloPost - haloPre) * openP) * nearFade;
+    haloCore.material.opacity = tIn * (corePre + (corePost - corePre) * openP) * nearFade;
+    groundGlow.material.opacity = tIn * (groundPre + (groundPost - groundPre) * openP) * (1 + .2 * openP) * (T < PHASE.spiral.start ? 1 : nearFade);
+    ringWave.scale.setScalar(.4 + easeInOutCubic(tOpen) * 4.2);
+    ringWave.material.opacity = smoothstep(0, .06, tOpen) * Math.pow(1 - tOpen, 1.6) * .3;
 
     for (const f of friends) f.group.scale.setScalar(Math.max(easeOutBack(clamp01((T - f.t) / .7)), .001));
   }
-  return { group: root, hero, update };
+
+  // 供自动化测试逐帧检查时间线连续性：只读当前场景数值，不改变状态。
+  function probe() {
+    return {
+      h: hero.h,
+      lidX: hero.lid.position.x, lidY: hero.lid.position.y, lidZ: hero.lid.position.z,
+      lidRX: hero.lid.rotation.x, lidRY: hero.lid.rotation.y, lidRZ: hero.lid.rotation.z,
+      light: light.intensity, bowLight: bowLight.intensity,
+      innerGlow: innerGlow.material.opacity,
+      halo: halo.material.opacity, haloCore: haloCore.material.opacity,
+      groundGlow: groundGlow.material.opacity,
+      ring: ringWave.material.opacity, ringScale: ringWave.scale.x,
+      beam: beamMat.uniforms.uOp.value, sparks: sparkMat.uniforms.uOn.value,
+      giftScale: hero.group.scale.x,
+    };
+  }
+  return { group: root, hero, update, probe };
 }

@@ -30,9 +30,6 @@ const TREE = { y0: 0.55, h: 7.1, r: 2.45, z: -0.25 };   // 树冠底部高度、
 const GIFT_TOP = new THREE.Vector3(GIFT_LAYOUT[0].x, 1.1, GIFT_LAYOUT[0].z);   // 主礼物盒口（树干前方）
 const HEART_Y = TREE.y0 + TREE.h + 0.72;
 
-const rand = (a, b) => a + Math.random() * (b - a);
-const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
-
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" });
 const glInfo = renderer.getContext().getExtension("WEBGL_debug_renderer_info");
 const gpuName = glInfo ? String(renderer.getContext().getParameter(glInfo.UNMASKED_RENDERER_WEBGL)) : "";
@@ -94,8 +91,8 @@ scene.add(new THREE.HemisphereLight(0x5a2a44, 0x0a0408, .3));
 
 const backdrop = createBackdrop(camera);
 backdrop.resize(camera.aspect);
-const mirror = createMirror(), useMirror = !softwareGPU;   // scale.y = -1 的镜像组：实体被“倒”进地面之下
-if (useMirror) scene.add(mirror.group);   // 软件渲染省掉这一倍的绘制
+const mirror = createMirror(), useMirror = !lowEnd;   // scale.y = -1 的镜像组：实体被“倒”进地面之下
+if (useMirror) scene.add(mirror.group);   // 低端档位（软件渲染 / 小屏）省掉这一倍的绘制
 
 /* ————— 通用贴图与闪光 ————— */
 
@@ -111,13 +108,15 @@ function makeFlash(color) {
 const flashGift = makeFlash(0xffd7e6);
 const flashBurst = makeFlash(0xffc2da);
 const flashHeart = makeFlash(0xffa9cb);
-function flashAt(sprite, t, peak, pos) {
+function flashAt(sprite, t, peak, pos, alpha = 0.9) {
   sprite.visible = t > 0 && t < 1;
   if (!sprite.visible) return;
   sprite.position.copy(pos);
   const s = 0.4 + easeOutCubic(t) * peak;
   sprite.scale.set(s, s, 1);
-  sprite.material.opacity = (t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85) * 0.9;
+  // 保留原来的节奏（前 15% 起亮、之后衰减），但两端用 smoothstep 过渡，
+  // 去掉 15% 处的折角和首尾的硬切，也避免几个高光在同一帧叠到峰值。
+  sprite.material.opacity = smoothstep(0, .15, t) * (1 - smoothstep(.15, 1, t)) * alpha;
 }
 
 /* ————— 礼物盒（含树下的小礼物）————— */
@@ -175,15 +174,34 @@ const trailBand = new THREE.Mesh(trailStrip(Array.from({ length: 481 }, (_, i) =
   }));
 trailBand.frustumCulled = false; trailBand.visible = false; scene.add(trailBand);
 
-/* ————— 彗尾粒子（出生时间驱动，GPU 内消散）————— */
+/* ————— 彗尾粒子（出生时刻固定，位置是主时钟 T 的纯函数）————— */
 
 const TRAIL_COUNT = 1600;
 const trailPos = new Float32Array(TRAIL_COUNT * 3), trailVel = new Float32Array(TRAIL_COUNT * 3);
-const trailBirth = new Float32Array(TRAIL_COUNT).fill(-99), trailSeed = new Float32Array(TRAIL_COUNT), trailSize = new Float32Array(TRAIL_COUNT);
+const trailBirth = new Float32Array(TRAIL_COUNT), trailSeed = new Float32Array(TRAIL_COUNT), trailSize = new Float32Array(TRAIL_COUNT);
+{
+  // 出生时刻用固定种子沿螺旋铺开，位置只由出生时刻决定 —— 不再每帧用 Math.random 现生粒子。
+  // 因此 ?t= 定格、跳过、重播以及不同帧率下看到的彗尾完全一致。
+  const rng = createRng(731), span = PHASE.spiral.end - PHASE.spiral.start, v = new THREE.Vector3();
+  for (let i = 0; i < TRAIL_COUNT; i++) {
+    const i3 = i * 3;
+    const birth = PHASE.spiral.start + (i + rng() * .6) / TRAIL_COUNT * span;
+    cometPos(easeInOutCubic(clamp01((birth - PHASE.spiral.start) / span)), v);
+    trailPos[i3] = v.x + rng.gauss() * .05;
+    trailPos[i3 + 1] = v.y + rng.gauss() * .05;
+    trailPos[i3 + 2] = v.z + rng.gauss() * .05;
+    trailVel[i3] = rng.gauss() * .4;
+    trailVel[i3 + 1] = rng.gauss() * .25 + .05;
+    trailVel[i3 + 2] = rng.gauss() * .4;
+    trailBirth[i] = birth;
+    trailSeed[i] = rng() * 10;
+    trailSize[i] = .03 + rng() * .05;
+  }
+}
 const trailGeo = new THREE.BufferGeometry();
-trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3).setUsage(THREE.DynamicDrawUsage));
-trailGeo.setAttribute("aVel", new THREE.BufferAttribute(trailVel, 3).setUsage(THREE.DynamicDrawUsage));
-trailGeo.setAttribute("aBirth", new THREE.BufferAttribute(trailBirth, 1).setUsage(THREE.DynamicDrawUsage));
+trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
+trailGeo.setAttribute("aVel", new THREE.BufferAttribute(trailVel, 3));
+trailGeo.setAttribute("aBirth", new THREE.BufferAttribute(trailBirth, 1));
 trailGeo.setAttribute("aSeed", new THREE.BufferAttribute(trailSeed, 1));
 trailGeo.setAttribute("aSize", new THREE.BufferAttribute(trailSize, 1));
 const trailMat = new THREE.ShaderMaterial({
@@ -197,7 +215,7 @@ const trailMat = new THREE.ShaderMaterial({
       vSeed = aSeed;
       float age = uTime - aBirth;
       float k = clamp(age / 1.45, 0., 1.);
-      vA = age < 0. || k >= 1. ? 0. : (1. - k) * (1. - k);   // age < 0：重播后上一轮的残留，直接隐去
+      vA = age < 0. || k >= 1. ? 0. : (1. - k) * (1. - k);   // age < 0：还没出生（定格 / 重播同样正确）
       vec3 p = position + aVel * age;
       p.y -= 0.35 * age * age;
       vec4 mv = modelViewMatrix * vec4(p, 1.);
@@ -216,7 +234,6 @@ const trailMat = new THREE.ShaderMaterial({
 });
 const trail = new THREE.Points(trailGeo, trailMat);
 trail.frustumCulled = false; scene.add(trail);
-let trailIdx = 0;
 
 /* ————— 缎带与灯串（先建：灯泡位置要喂给针叶着色器）————— */
 
@@ -370,7 +387,6 @@ if (T >= UNLOCK_AT) { // 直接从终章进入（如 reduce-motion 或调试参�
   camera.lookAt(camLook);
 }
 let unlocked = false;
-let lastS = null;
 let freeCam = false;
 
 skipBtn.addEventListener("click", () => {
@@ -379,7 +395,7 @@ skipBtn.addEventListener("click", () => {
   if (jumped) updatePool(T); // 跳过时把星尘直接落到成树终态（否则粒子会停留在跳过前的位置）
 });
 replayBtn.addEventListener("click", () => {
-  T = 0; unlocked = false; lastS = null;
+  T = 0; unlocked = false;
   controls.enabled = false; controls.autoRotate = false;
 });
 
@@ -395,21 +411,17 @@ window.__noelMusic = music; // 调试用
 
 const clock = new THREE.Clock();
 const tmp = new THREE.Vector3();
+const perf = { frames: [] };                 // ?debug 时记录每帧 [耗时 ms, 时间线 T]，供性能测试读取
+const perfOn = qs.has("debug");
 
-function animate() {
-  requestAnimationFrame(animate);
-  const dt = Math.min(clock.getDelta(), .25); // 时间线按壁钟推进，低端设备也不会变成慢动作
-  if (!paused) T += dt;
-
-  editor.sync(T);
-  message.sync(T);
-  skipBtn.classList.toggle("hidden", paused || !(T > .6 && T < SHOW_END - .3));
-  replayBtn.classList.toggle("hidden", T < REPLAY_AT);
-
+// 一帧的场景状态：只由主时钟 T 决定。主循环和 ?debug 的 sample(t) 共用这段代码，
+// 所以自动化检查得到的数值与真实播放完全一致，也不会随帧率漂移。
+function updateScene(T) {
   /* 礼物盒 */
   gifts.update(T);
   const tOpen = phaseT(PHASE.open, T);
-  flashAt(flashGift, clamp01(tOpen / .55), 5.5, GIFT_TOP);
+  // 礼物闪光：窗口比点光 / 盒内光稍晚，且用正弦包络缓起缓落，避免几个高光在同一帧叠到峰值
+  flashAt(flashGift, clamp01((tOpen - .06) / .62), 3.2, GIFT_TOP, .45);
 
   /* 光之精灵与彗尾 */
   const tS = phaseT(PHASE.spiral, T);
@@ -419,7 +431,7 @@ function animate() {
     const s = easeInOutCubic(tS);
     cometPos(s, tmp);
     comet.position.copy(tmp);
-    const op = Math.min(1, (T - PHASE.spiral.start) / .35) * (tS > .88 ? 1 - (tS - .88) / .12 : 1);
+    const op = clamp01((T - PHASE.spiral.start) / .35) * (tS > .88 ? 1 - (tS - .88) / .12 : 1);
     const pulse = 1 + Math.sin(T * 9) * .12;
     cometCore.material.opacity = op;
     cometHalo.material.opacity = op * .6;
@@ -428,30 +440,8 @@ function animate() {
     cometCore.material.rotation = T * .5;
     cometLight.intensity = 9 * op;
     trailBand.material.uniforms.uHead.value = s;
-    if (lastS === null) lastS = s;
-    const ds = s - lastS;
-    if (ds > 0) {
-      const n = Math.min(14, Math.ceil(ds * 640));
-      for (let k = 0; k < n; k++) {
-        trailIdx = (trailIdx + 1) % TRAIL_COUNT;
-        const i3 = trailIdx * 3;
-        cometPos(Math.max(0, s - Math.random() * ds), tmp);
-        trailPos[i3] = tmp.x + gauss() * .05;
-        trailPos[i3 + 1] = tmp.y + gauss() * .05;
-        trailPos[i3 + 2] = tmp.z + gauss() * .05;
-        trailVel[i3] = gauss() * .4;
-        trailVel[i3 + 1] = gauss() * .25 + .05;
-        trailVel[i3 + 2] = gauss() * .4;
-        trailBirth[trailIdx] = T;
-        trailSeed[trailIdx] = Math.random() * 10;
-        trailSize[trailIdx] = rand(.03, .08);
-      }
-      for (const name of ["position", "aVel", "aBirth", "aSeed", "aSize"]) trailGeo.attributes[name].needsUpdate = true;
-    }
-    lastS = s;
   } else {
     cometLight.intensity = 0;
-    lastS = null;
   }
   trail.visible = T < PHASE.scatter.end + 2;   // 粒子最多存活 1.45s，之后不必再画
   trailMat.uniforms.uTime.value = T;
@@ -482,14 +472,18 @@ function animate() {
   dust.update(T);
   if (useMirror) mirror.sync();
 
-  /* 泛光节奏 */
-  let b = T < PHASE.idle.end ? .55 : .58;
-  if (T > PHASE.open.start) b += .6 * Math.pow(1 - tOpen, 2);
-  if (T > PHASE.scatter.start) b += .8 * Math.pow(1 - phaseT(PHASE.scatter, T), 1.6);
-  if (T > PHASE.heart.start) b += .35 * Math.pow(1 - tH, 2);
+  /* 泛光节奏：每个增强都带平滑包络，时间线边界处不出现亮度阶跃 */
+  let b = .55 + .03 * smoothstep(PHASE.idle.start, PHASE.idle.end, T);
+  if (T > PHASE.open.start) b += .55 * smoothstep(0, .28, tOpen) * Math.pow(1 - tOpen, 2);
+  if (T > PHASE.scatter.start) {
+    const ts = phaseT(PHASE.scatter, T);
+    b += .7 * smoothstep(0, .3, ts) * Math.pow(1 - ts, 1.6);
+  }
+  if (T > PHASE.heart.start) b += .35 * smoothstep(0, .25, tH) * Math.pow(1 - tH, 2);
   bloom.strength = b;
+}
 
-  /* 相机 */
+function updateCamera(T) {
   if (!unlocked && T >= UNLOCK_AT) {
     unlocked = true;
     controls.enabled = true;
@@ -501,6 +495,7 @@ function animate() {
     controls.update();
   } else if (!freeCam) {
     sampleCamera(T);
+    const tS = phaseT(PHASE.spiral, T);
     if (T >= PHASE.spiral.start && T <= PHASE.spiral.end) {
       cometPos(easeInOutCubic(tS), tmp);
       camLook.lerp(tmp, .45); // 镜头跟着光点抬头，让螺旋上升清晰可读
@@ -508,7 +503,25 @@ function animate() {
     camera.position.copy(camPos);
     camera.lookAt(camLook);
   }
+}
 
+function animate() {
+  requestAnimationFrame(animate);
+  const raw = clock.getDelta();
+  const dt = Math.min(raw, .25); // 单帧最多推进 250ms，避免切标签或编译着色器后画面瞬移；正常帧率不受影响
+  if (!paused) T += dt;
+  if (perfOn) {
+    perf.frames.push([raw * 1000, T]);
+    if (perf.frames.length > 2400) perf.frames.shift();
+  }
+
+  editor.sync(T);
+  message.sync(T);
+  skipBtn.classList.toggle("hidden", paused || !(T > .6 && T < SHOW_END - .3));
+  replayBtn.classList.toggle("hidden", T < REPLAY_AT);
+
+  updateScene(T);
+  updateCamera(T);
   composer.render();
 }
 animate();
@@ -529,8 +542,21 @@ window.__debugComet = s => { // 调试探针：采样彗星轨迹
   return { x: +v.x.toFixed(2), y: +v.y.toFixed(2), z: +v.z.toFixed(2) };
 };
 if (qs.has("debug")) window.__noel = { // 仅 ?debug 时暴露，供运行中调灯光 / 泛光 / 机位
-  THREE, scene, camera, renderer, composer, bloom, controls,
+  THREE, scene, camera, renderer, composer, bloom, controls, gifts, pool, perf,
   seek: t => { T = t; },
   get T() { return T; },
   free: v => { freeCam = !!v; },
+  // 逐帧检查用：按给定的 T 跑一遍场景状态（不渲染、不改播放进度），返回可断言的数值。
+  sample: t => {
+    const prev = T;
+    T = t;
+    const t0 = performance.now();
+    updateScene(t);
+    const ms = performance.now() - t0;
+    const out = { ...gifts.probe(), bloom: bloom.strength, T: t, ms };
+    T = prev;
+    // 采样会写星尘 / 树 / 雪等状态；按主循环当前的 T 再算一遍，避免污染正在显示的画面
+    updateScene(prev);
+    return out;
+  },
 };

@@ -39,7 +39,9 @@ Open http://localhost:8000.
 - Procedural geometry and textures — rounded boxes, swept ribbon strips, an extruded heart, and a studio environment map; no external models or image assets
 - Native HTML, CSS, and JavaScript — no framework or build tooling
 
-The whole scene is a pure function of one master clock, so skip and replay only move time. Tree generation is seeded, which keeps the same tree shape at any particle budget: 54,000 particles on desktop GPUs and 15,000 on small screens or software renderers.
+The whole scene is a pure function of one master clock, so skip and replay only move time. Every particle system is deterministic: seeds are fixed at load time, the comet tail's birth times and jitter are baked once, and positions are derived from `T` — nothing is spawned with `Math.random()` during playback, so the same `T` always produces the same frame. Tree generation is seeded as well, which keeps the same tree shape at any particle budget: 54,000 particles on desktop GPUs and 15,000 on small screens or software renderers.
+
+The master loop advances by the real frame delta, capped at 250 ms per frame. The cap prevents a huge visual jump after a tab switch or shader compile; normal frame times are below it. Playback never rewinds on its own — only the replay button resets the clock to zero.
 
 Google Fonts are loaded as an optional enhancement. If the network is unavailable, the page falls back to system fonts; the 3D engine and application modules are served locally.
 
@@ -49,6 +51,22 @@ Append query parameters to `index.html` to inspect a specific moment:
 
 - `?t=15.9&pause` — load the scene frozen at 15.9 seconds
 - `?debug` — expose the renderer, scene, camera, and a `seek(t)` helper on `window.__noel`
+
+With `?debug`, `window.__noel.sample(t)` evaluates the scene state at time `t` without moving the playhead and returns the lid pose, light intensities, glow levels, bloom strength, and the CPU time of that evaluation. `window.__noel.perf.frames` records `[frameMs, T]` for the last 2,400 frames.
+
+## Tests
+
+End-to-end browser checks run against a real WebGL page through the DevTools protocol, using the locally installed Chrome or Edge. There is no Playwright/Puppeteer dependency and no `npm install` step:
+
+```bash
+node tests/run-tests.mjs
+```
+
+The suite checks that the scene starts without script errors, that the open/close boundaries (2.4 s, 3.7 s, 10.3 s, 12.5 s) and the full 2.2–13.0 s range are continuous, that the lid never overshoots, that identical `T` values produce identical states, that `?t=2.4&pause` matches live playback, and that skip/replay still work. It also writes 10 screenshots and per-phase frame timings to `tests/artifacts/` (gitignored).
+
+Headless Chrome falls back to SwiftShader here, so the absolute frame times are software-renderer numbers, not desktop-GPU numbers. Use them to compare phases or before/after runs; the same report includes the CPU time of `updateScene(t)` so animation-side cost can be separated from rasterization.
+
+Requirements: Node.js 22+ (global `WebSocket`) and Chrome/Edge. Set `CHROME_PATH` if the browser is not in a standard location. `NOEL_SHOTS_ONLY=1` captures screenshots only, and `NOEL_ROOT` / `NOEL_ARTIFACTS` point the server and output at another checkout — useful for before/after comparisons.
 
 ## Project structure
 
@@ -68,6 +86,8 @@ Append query parameters to `index.html` to inspect a specific moment:
 │   ├── ui.js        # code editor and greeting panel
 │   ├── music.js     # synthesized background music
 │   └── style.css
+├── tests/
+│   └── run-tests.mjs # CDP browser checks, screenshots, frame timings
 ├── vendor/
 │   ├── three.module.js
 │   └── jsm/         # OrbitControls and post-processing addons
