@@ -388,8 +388,8 @@ function updateScene(T) {
   /* 礼物盒 */
   gifts.update(T);
   const tOpen = phaseT(PHASE.open, T);
-  // 礼物闪光：窗口比点光 / 盒内光稍晚，且用正弦包络缓起缓落，避免几个高光在同一帧叠到峰值
-  flashAt(flashGift, clamp01((tOpen - .06) / .62), 3.2, GIFT_TOP, .45);
+  // 泛光先起，礼物闪光等盒盖抬起后再达到峰值。
+  flashAt(flashGift, clamp01((tOpen - .32) / .68), 3.2, GIFT_TOP, .25);
 
   /* 光之精灵与彗尾 */
   const tS = phaseT(PHASE.spiral, T);
@@ -446,7 +446,7 @@ function updateScene(T) {
 
   /* 泛光节奏：每个增强都带平滑包络，时间线边界处不出现亮度阶跃 */
   let b = .55 + .03 * smoothstep(PHASE.idle.start, PHASE.idle.end, T);
-  if (T > PHASE.open.start) b += .55 * smoothstep(0, .28, tOpen) * Math.pow(1 - tOpen, 2);
+  if (T > PHASE.open.start) b += .4 * smoothstep(0, .28, tOpen) * Math.pow(1 - tOpen, 2);
   if (T > PHASE.scatter.start) {
     const ts = phaseT(PHASE.scatter, T);
     b += .7 * smoothstep(0, .3, ts) * Math.pow(1 - ts, 1.6);
@@ -467,10 +467,13 @@ function updateCamera(T) {
     controls.update();
   } else if (!freeCam) {
     sampleCamera(T);
-    const tS = phaseT(PHASE.spiral, T);
-    if (T >= PHASE.spiral.start && T <= PHASE.spiral.end) {
-      cometPos(easeInOutCubic(tS), tmp);
-      camLook.lerp(tmp, .45); // 镜头跟着光点抬头，让螺旋上升清晰可读
+    const { start, end } = PHASE.spiral;
+    if (T > start && T < end) {
+      const blendDuration = .45;
+      const fadeIn = smoothstep(start, start + blendDuration, T);
+      const fadeOut = 1 - smoothstep(end - blendDuration, end, T);
+      cometPos(easeInOutCubic(phaseT(PHASE.spiral, T)), tmp);
+      camLook.lerp(tmp, .45 * fadeIn * fadeOut);
     }
     camera.position.copy(camPos);
     camera.lookAt(camLook);
@@ -502,7 +505,7 @@ function animate() {
 // 用实际的 HDR 管线预热各阶段首次出现的光效。光带早于彗尾粒子，
 // 丝带完成后牵引光会关闭，终章也可能通过“跳过”直接进入。
 for (const warmupT of [
-  0, PHASE.open.start + .4, COMET_START, PHASE.spiral.start + .5,
+  0, PHASE.open.start + .55, COMET_START, PHASE.spiral.start + .5,
   PHASE.scatter.start + .25, PHASE.form.end, PHASE.ribbon.start + .3,
   PHASE.heart.start + .3, SHOW_END + .5,
 ]) {

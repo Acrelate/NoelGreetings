@@ -288,6 +288,25 @@ async function main() {
         bad.map(([f, v]) => `${f} Δ=${v.toExponential(2)}`).join(", "));
     }
 
+    const cameraTransitions = await evaluate(cdp, `(async () => {
+      const { camera, seek } = window.__noel;
+      async function orientationAt(t) {
+        seek(t);
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        return camera.quaternion.clone();
+      }
+      const changes = [];
+      for (const t of [3.7, 9.7]) {
+        const before = await orientationAt(t - .0005);
+        const after = await orientationAt(t + .0005);
+        changes.push({ t, degrees: before.angleTo(after) * 180 / Math.PI });
+      }
+      return changes;
+    })()`);
+    for (const { t, degrees } of cameraTransitions) {
+      check(`t=${t}s 镜头朝向连续`, degrees < .1, `±0.5ms 转角 ${degrees.toFixed(4)}°`);
+    }
+
     /* ————— 3. 10ms 网格 ————— */
     console.log("\n[3] 2.2–13.0s 逐 10ms 扫描");
     const grid = await evaluate(cdp, `(() => {
