@@ -24,9 +24,11 @@ export function createBackdrop(camera) {
   camera.add(mesh);
   return {
     mesh,
-    resize(aspect) {   // 让面片恰好铺满视锥，渐变中心即画面中心
-      const h = 2 * DIST * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.04;
-      mesh.scale.set(h * aspect, h, 1);
+    resize(aspect) {   // 偏轴投影下，背景也要覆盖整个视锥
+      const min = new THREE.Vector2(), max = new THREE.Vector2();
+      camera.getViewBounds(DIST, min, max);
+      mesh.position.set((min.x + max.x) / 2, (min.y + max.y) / 2, -DIST);
+      mesh.scale.set((max.x - min.x) * 1.04, (max.y - min.y) * 1.04, 1);
       mat.uniforms.uAspect.value = aspect;
     },
   };

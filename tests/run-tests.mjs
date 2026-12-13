@@ -11,7 +11,8 @@
 //   5. 同一 T 的采样可重复（重播 / 跳过 / 定格结果一致）
 //   6. ?t=2.4&pause 的定格画面与运行到 2.4s 的状态一致
 //   7. 跳过 / 重播按钮、prefers-reduced-motion 行为
-//   8. 关键帧截图 + 每帧耗时统计（写入 tests/artifacts）
+//   8. 手机、平板横竖屏和桌面的祝福布局
+//   9. 关键帧截图 + 每帧耗时统计（写入 tests/artifacts）
 
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
@@ -209,6 +210,35 @@ const BOUNDARY_LIMIT = { light: .05, ring: .05, ringScale: .05, bowLight: .02, i
 // 10ms 网格上的最大单步变化：连续曲线允许的最小斜率，远小于任何阶跃
 const GRID_LIMIT = { light: .06, ring: .12, ringScale: .12, bloom: .05 };
 
+async function checkLayout(cdp, width, height) {
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
+  const result = await evaluate(cdp, `(async () => {
+    const { THREE, camera, pool } = window.__noel;
+    // 同一终场页面连续旋转，覆盖轨道相机解锁后的 resize。
+    for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    const message = rect("#message"), actions = rect(".actions"), canvas = rect("#scene");
+    const inside = r => r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+    const points = pool.geometry.attributes.position, p = new THREE.Vector3();
+    let overlap = 0, clipped = 0;
+    for (let i = 0; i < points.count; i++) {
+      // 排除树底的地面光尘（含移到地下的粒子）。
+      if (points.getY(i) <= .12) continue;
+      p.fromBufferAttribute(points, i).applyMatrix4(pool.matrixWorld).project(camera);
+      const x = canvas.left + (1 + p.x) * canvas.width / 2;
+      const y = canvas.top + (1 - p.y) * canvas.height / 2;
+      if (x > message.left && x < message.right && y > message.top && y < message.bottom) overlap++;
+      if (Math.abs(p.x) > 1 || Math.abs(p.y) > 1) clipped++;
+    }
+    const title = rect(".msg-merry"), last = rect(".msg-line:last-child");
+    return { overlap, clipped, visible: inside(message) && inside(actions) && last.bottom <= actions.top
+      && !!document.querySelector(".msg-line:last-child.on") && rect("#replayButton").width > 0
+      && rect(".msg-merry span:last-child").right <= title.right + 1 };
+  })()`);
+  check(`${width}×${height} 祝福面板避开树冠，文字与控件在屏幕内`,
+    !result.overlap && !result.clipped && result.visible, JSON.stringify(result));
+}
+
 async function main() {
   if (existsSync(ARTIFACTS)) await rm(ARTIFACTS, { recursive: true, force: true });
   await mkdir(ARTIFACTS, { recursive: true });
@@ -399,6 +429,10 @@ async function main() {
       .map(k => Math.abs(live24[k] - (frozen24[k] ?? Infinity))));
     check("?t=2.4&pause 与运行到 2.4s 的状态一致", diff24 < 1e-9, `最大差 ${diff24.toExponential(2)}`);
 
+    // 从礼盒近景直接跳到终场，不能沿用解锁前的近景机位。
+    await evaluate(cdp24, "window.__noel.seek(33)");
+    await checkLayout(cdp24, 430, 932);
+
     /* ————— 7. 跳过 ————— */
     console.log("\n[7] 跳过");
     const { cdp: cdpSkip } = await openTarget(cdpPort, base + "?debug");
@@ -447,6 +481,17 @@ async function main() {
     }))()`);
     check("减少动态效果时直接进入终章", rm.T >= 32 && rm.skip, `T=${rm.T.toFixed(2)}`);
 
+    console.log("\n[布局] 终场祝福与横竖屏切换");
+    for (const [width, height] of [[320, 568], [568, 320], [390, 844], [844, 390],
+      [768, 1024], [1024, 768], [1024, 1366], [1366, 1024], [1440, 900]]) {
+      await checkLayout(cdpRM, width, height);
+      if (width === 390 || width === 768) {
+        const { data } = await cdpRM.send("Page.captureScreenshot", { format: "png" });
+        await writeFile(resolve(ARTIFACTS, `greeting-${width}x${height}.png`), Buffer.from(data, "base64"));
+      }
+    }
+    await cdpRM.send("Emulation.clearDeviceMetricsOverride");
+
     /* ————— 9. 截图 ————— */
     console.log("\n[9] 关键帧截图");
     for (const [t, name] of SHOTS) {
@@ -464,7 +509,7 @@ async function main() {
       await writeFile(resolve(ARTIFACTS, "mobile-final-19.70.png"), Buffer.from(data, "base64"));
     }
     await cdp.send("Emulation.clearDeviceMetricsOverride");
-    check("截图输出完成", SHOTS.length === 9, `${SHOTS.length} 张桌面 + 1 张手机`);
+    check("截图输出完成", SHOTS.length === 9, `${SHOTS.length} 张桌面 + 2 张手机 + 1 张平板`);
 
     /* ————— 10. 性能 ————— */
     console.log(`\n[10] 帧耗时（真实播放，${HEADFUL ? "headful GPU" : "headless SwiftShader"}）`);

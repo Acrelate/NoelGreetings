@@ -54,6 +54,7 @@ export function createEditor(root) {
   });
 
   function sync(T) {
+    root.classList.toggle("finished", T >= T_MERRY - .35);
     // 先统一计算每行的可见字数，再一次性渲染（单遍渲染，避免正文重绘把光标抹掉）
     rows.forEach(r => {
       r.n = r.start < T && r.cps > 0 ? Math.min(r.len, Math.floor((T - r.start) * r.cps)) : 0;

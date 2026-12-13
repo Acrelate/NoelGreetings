@@ -90,7 +90,21 @@ scene.add(new THREE.HemisphereLight(0x5a2a44, 0x0a0408, .3));
 /* ————— 舞台：背景与地面倒影 ————— */
 
 const backdrop = createBackdrop(camera);
-backdrop.resize(camera.aspect);
+const frame = document.querySelector(".scene-frame");
+function frameScene() {
+  // 布局为主体留出左侧或上方的取景区域，雪花和背景仍覆盖整个视口。
+  // 只调整投影，旋转屏幕时保留用户已操作的轨道相机姿态。
+  const { width, height } = frame.getBoundingClientRect();
+  if (!width || !height) return;
+  camera.zoom = Math.min(1, width / height / .85);
+  camera.setViewOffset(width, height, 0, 0, innerWidth, innerHeight);
+  backdrop.resize(innerWidth / innerHeight);
+  // gl_PointSize 不受投影矩阵缩放，小视口需同步缩小粒子，避免叠加过曝。
+  const scale = Math.min(700, height * camera.zoom);
+  scene.traverse(obj => {
+    if (obj.isPoints && obj.material.uniforms?.uScale) obj.material.uniforms.uScale.value = scale;
+  });
+}
 const mirror = createMirror(), useMirror = !lowEnd;   // scale.y = -1 的镜像组：实体被“倒”进地面之下
 if (useMirror) scene.add(mirror.group);   // 低端档位（软件渲染 / 小屏）省掉这一倍的绘制
 
@@ -308,6 +322,8 @@ const snow = createSnow({ count: lowEnd ? 900 : 1800, pixelRatio: px });
 scene.add(snow.points);
 const dust = createDust({ pixelRatio: px });
 scene.add(dust.points);
+frameScene();
+new ResizeObserver(frameScene).observe(frame);
 
 /* ————— 镜头编排 ————— */
 
@@ -338,8 +354,6 @@ function sampleCamera(T) {
   camLook.set(
     a[4] + (b[4] - a[4]) * e, a[5] + (b[5] - a[5]) * e, a[6] + (b[6] - a[6]) * e,
   );
-  const fit = Math.min(Math.max(1.15 / camera.aspect, 1), 1.45); // 竖屏时拉远镜头
-  camPos.sub(camLook).multiplyScalar(fit).add(camLook);
 }
 
 /* ————— UI 与主循环 ————— */
@@ -457,6 +471,10 @@ function updateScene(T) {
 
 function updateCamera(T) {
   if (!unlocked && T >= UNLOCK_AT) {
+    // 直接进入终章或跨过解锁时间时，也要从终场机位开始环绕。
+    sampleCamera(T);
+    camera.position.copy(camPos);
+    camera.lookAt(camLook);
     unlocked = true;
     controls.enabled = true;
     controls.autoRotate = true;
@@ -515,11 +533,6 @@ for (const warmupT of [
 }
 // 等首批绘制完成再启动时钟，避免驱动的首次绘制开销进入播放阶段。
 renderer.getContext().finish();
-if (T >= UNLOCK_AT) { // 直接从终章进入时，恢复对应的机位和轨道中心
-  sampleCamera(T);
-  camera.position.copy(camPos);
-  camera.lookAt(camLook);
-}
 if (softwareGPU) {
   renderFrame();
   loading.remove();
@@ -540,9 +553,7 @@ if (softwareGPU) {
 }
 
 addEventListener("resize", () => {
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-  backdrop.resize(camera.aspect);
+  frameScene();
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
 });

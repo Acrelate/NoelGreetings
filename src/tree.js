@@ -195,6 +195,8 @@ export function needleMaterial({ bulbs, pixelRatio, mirror = false, end, treeZ =
         // 贴近镜头的粒子淡出并限制尺寸：镜头钻进树冠时不会糊成一大片白
         float dist = max(-mv.z, .1), pxSize = mix(dustS, sz, k) * uScale * uPx / dist;
         vC = mix(dustC, c, k); vA = mix(dustA, a, k) * smoothstep(.9, 2.8, dist) * min(1., 22. * uPx / pxSize); vK = k; vKind = aKind;
+        // 竖屏取景会露出地面以下的区域，隐藏礼物底下被移出场景的光尘。
+        if (position.y < 0.) vA *= 1. - smoothstep(0., .5, k);
         if (uMirror > .5) vA *= .25 * exp(-max(0., p.y) * .7);
         gl_PointSize = min(pxSize, 22. * uPx);
         gl_Position = projectionMatrix * mv;
