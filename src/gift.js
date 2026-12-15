@@ -2,8 +2,9 @@
 // 全部程序化几何；所有姿态都是主时钟 T 的纯函数（跳过 / 重播只需改写 T）。
 
 import * as THREE from "three";
-import { roundedBox, stripGeo, mergeGeos, clamp01, phaseT, easeInOutCubic, easeInOutSine, easeOutBack, smoothstep, createRng } from "./lib.js";
+import { roundedBox, stripGeo, mergeGeos, clamp01, phaseT, easeInOutCubic, easeInOutSine, easeOutBack, smoothstep, createRng, addDissolve } from "./lib.js";
 import { PHASE } from "./timeline.js";
+import { ARRIVE } from "./entrance.js";
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const X = V(1, 0, 0), Y = V(0, 1, 0), Z = V(0, 0, 1);
@@ -16,9 +17,10 @@ export const PALETTES = {
 
 export function giftMaterials({ box, ribbon, metal = 0 }) {
   return {
+    // 珠光漆面：清漆高光 + 掠射角的彩虹薄膜（iridescence），盒身像陶瓷 / 贝母
     box: new THREE.MeshPhysicalMaterial({
-      color: box, roughness: .3, metalness: 0, clearcoat: 1, clearcoatRoughness: .14,
-      sheen: .5, sheenColor: 0xffc9dc, sheenRoughness: .7,
+      color: box, roughness: .24, metalness: 0, clearcoat: 1, clearcoatRoughness: .1, envMapIntensity: 1.3,
+      sheen: .5, sheenColor: 0xffc9dc, sheenRoughness: .7, iridescence: .38, iridescenceIOR: 1.3, iridescenceThicknessRange: [120, 400],
     }),
     ribbon: new THREE.MeshPhysicalMaterial({
       color: ribbon, roughness: .42, metalness: metal, sheen: 1, sheenColor: 0xffe6ef, sheenRoughness: .32,
@@ -88,7 +90,8 @@ export function createGift({ w = 1, h = .72, lidH = .21, over = .055, band = .13
   const bodyLoop = [...bodySec.tr, ...bodySec.right, ...bodySec.br, ...bodySec.bottom, ...bodySec.bl, ...bodySec.left, ...bodySec.tl];
   const lidLoop = [...lidSec.tl, ...lidSec.top, ...lidSec.tr, ...lidSec.right, ...lidSec.br, ...lidSec.bottom, ...lidSec.bl, ...lidSec.left];
   const planes = ["x", "z"];
-  group.add(new THREE.Mesh(mergeGeos(planes.map(a => wrap(bodyLoop, a, band))), mats.ribbon));
+  const bodyRibbon = new THREE.Mesh(mergeGeos(planes.map(a => wrap(bodyLoop, a, band))), mats.ribbon);
+  group.add(bodyRibbon);
 
   const lidMesh = new THREE.Mesh(roundedBox(w + over * 2, lidH, w + over * 2, r, { rc: .06 }), mats.box);
   lidMesh.position.y = lidH / 2; lid.add(lidMesh);
@@ -104,9 +107,12 @@ export function createGift({ w = 1, h = .72, lidH = .21, over = .055, band = .13
     earGeometry(band, { az: Math.PI - .62, scale: k * .74, up: .95, tilt: -.5 }),
     tailGeometry(band, 1, lidHalf, lidH), tailGeometry(band, -1, lidHalf, lidH),
   ].map(g => { g.translate(0, bowY, 0); return g; });
-  lid.add(new THREE.Mesh(mergeGeos([...planes.map(a => wrap(lidLoop, a, band)), ...bow, knot]), mats.ribbon));
+  const lidRibbon = new THREE.Mesh(mergeGeos([...planes.map(a => wrap(lidLoop, a, band)), ...bow, knot]), mats.ribbon);
+  lid.add(lidRibbon);
 
   lid.position.y = h; group.add(lid);
+  // 盒身表面标记：入场星芒只往这些面上落（见 entrance.js），光柱、精灵等效果件不算
+  for (const m of [body, floor, bodyRibbon, lidMesh, lidRibbon]) m.userData.skin = true;
   return { group, lid, h, lidH };
 }
 
@@ -124,7 +130,14 @@ const BACK = [10.3, 12.5];                             // 盒盖落回的时间�
 
 export function createGifts(softTex, pixelRatio = 1) {
   const root = new THREE.Group();
-  const hero = createGift({ mats: giftMaterials(PALETTES.rose) });
+  // 星尘凝形：主礼物的两种材质带“显形”注入，uniform 由入场特效按 T 写入（倒影克隆共用同一组）
+  const dissolve = {
+    uDissolve: { value: 1 }, uSweep: { value: 10 }, uDissolveY0: { value: 0 }, uDissolveH: { value: 1.25 },
+    uGlowColor: { value: new THREE.Color(1, .5, .82).multiplyScalar(1.6) },
+  };
+  const heroMats = giftMaterials(PALETTES.rose);
+  addDissolve(heroMats.box, dissolve); addDissolve(heroMats.ribbon, dissolve);
+  const hero = createGift({ mats: heroMats });
   hero.group.position.set(GIFT_LAYOUT[0].x, 0, GIFT_LAYOUT[0].z);
   root.add(hero.group);
 
@@ -143,7 +156,7 @@ export function createGifts(softTex, pixelRatio = 1) {
     fragmentShader: `uniform float uOp; varying vec2 vUv; varying vec3 vN, vV;
       void main(){
         float facing = pow(abs(dot(normalize(vN), normalize(vV))), 1.8);
-        float fade = pow(1. - vUv.y, 1.5) * smoothstep(0., .08, vUv.y);
+        float fade = pow(max(1. - vUv.y, 0.), 1.5) * smoothstep(0., .08, vUv.y);   // 底数夹紧：棱上的子像素插值可能略越界，pow 负数会得到 NaN
         gl_FragColor = vec4(vec3(1., .45, .76) * 1.5, facing * fade * uOp);
       }`,
   });
@@ -209,9 +222,12 @@ export function createGifts(softTex, pixelRatio = 1) {
   });
 
   function update(T) {
-    /* 主礼物：浮现 → 开盖悬浮 → 落回 */
-    const tIn = clamp01(T / .9), tOpen = phaseT(PHASE.open, T);
-    hero.group.scale.setScalar(Math.max(easeOutBack(tIn), .001));
+    /* 主礼物：星尘凝形入场（见 entrance.js）→ 开盖悬浮 → 落回 */
+    // 光效随“凝形”点亮：星尘汇聚途中先透出一点微光（蓄势），撞击闪光后满亮
+    const tIn = .16 * smoothstep(.35, ARRIVE, T) + .84 * smoothstep(ARRIVE, ARRIVE + .3, T), tOpen = phaseT(PHASE.open, T);
+    // 撞击瞬间被星尘“压”了一下再弹回（阻尼很快，2.2s 前已归零）
+    const imp = T - ARRIVE, squash = imp > 0 ? Math.sin(imp * 16) * Math.exp(-imp * 7) * .075 : 0;
+    hero.group.scale.set(1 - squash * .5, 1 + squash, 1 - squash * .5);
 
     // 开盖量：开盖进度 × (1 - 落盖进度)。开、落都用同一条 S 形曲线，
     // 所以盒盖的位置、旋转、灯光和透明度在 2.4s 起步与 12.5s 收尾处都是连续的。
@@ -239,9 +255,9 @@ export function createGifts(softTex, pixelRatio = 1) {
 
     const nearFade = T < PHASE.spiral.start ? 1 : 1 - .82 * easeInOutSine(phaseT(PHASE.spiral, T));
     const breathe = Math.sin(T * 2.6);
-    const haloPre = .3 + breathe * .06, haloPost = .38 + Math.sin(T * 2.4) * .06;
-    const corePre = .34 + breathe * .06, corePost = .4;
-    const groundPre = .36 + breathe * .06, groundPost = .46 + Math.sin(T * 2.2) * .06;
+    const haloPre = .2 + breathe * .04, haloPost = .26 + Math.sin(T * 2.4) * .04;
+    const corePre = .26 + breathe * .05, corePost = .3;
+    const groundPre = .2 + breathe * .035, groundPost = .27 + Math.sin(T * 2.2) * .035;
     halo.material.opacity = tIn * (haloPre + (haloPost - haloPre) * openP) * nearFade;
     haloCore.material.opacity = tIn * (corePre + (corePost - corePre) * openP) * nearFade;
     groundGlow.material.opacity = tIn * (groundPre + (groundPost - groundPre) * openP) * (1 + .2 * openP) * (T < PHASE.spiral.start ? 1 : nearFade);
@@ -266,5 +282,5 @@ export function createGifts(softTex, pixelRatio = 1) {
       giftScale: hero.group.scale.x,
     };
   }
-  return { group: root, hero, update, probe };
+  return { group: root, hero, dissolve, update, probe };
 }

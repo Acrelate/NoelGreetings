@@ -10,8 +10,18 @@ export const phaseT = (p, T) => clamp01((T - p.start) / (p.end - p.start));
 export const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
 export const easeInOutCubic = t => (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 export const easeInOutSine = t => -(Math.cos(Math.PI * t) - 1) / 2;
+export const easeOutQuint = t => 1 - Math.pow(1 - t, 5);
 export const easeOutBack = t => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 export const smoothstep = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+
+// 时长 dur 的阻尼抖动（t0 起振，约 3.5·dur 后平滑归零）：由主时钟决定，定格 / 重播一致
+export function shake(T, t0, amp, dur, seed = 0) {
+  const t = T - t0;
+  if (t <= 0 || t > dur * 3.5) return 0;
+  // 40ms 起振：冲击瞬间在听感上是“立刻”，但镜头朝向在时间线上仍然连续（没有阶跃）
+  return amp * Math.exp(-t / dur) * Math.sin(t * 71.3 + seed) * Math.sin(t * 23.7 + seed * 1.7)
+    * smoothstep(0., .04, t) * (1 - smoothstep(dur * 2.5, dur * 3.5, t));
+}
 
 // 可复现随机（mulberry32）：每次刷新得到同一棵树，既方便调参，也让低端机的减量采样保持同形
 export function createRng(seed) {
@@ -256,4 +266,169 @@ export function sampleSurface(geo, count, rng, pick, weight = null) {
     nrm.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a)).normalize();
     pick(i, cen, nrm);
   }
+}
+
+/* ————— 着色器公共片段 ————— */
+
+// 四角星芒：约 3px 的亮核 + 四道随尺寸变细的光针。p ∈ [-1,1]²，px = 1 / 精灵宽度（设备像素）
+export const GLSL_STAR = `
+  float starShape(vec2 p, float rot, float px) {
+    px = max(px, 1. / 7.);                                    // 太小的精灵保持最小线宽，避免闪烁
+    float c = cos(rot), s = sin(rot);
+    p = mat2(c, s, -s, c) * p;
+    float d = length(p);
+    float core = exp(-d * d / (5. * px * px));
+    float k = 1.1 / px;
+    return core + (exp(-abs(p.y) * k) * exp(-abs(p.x) * 4.5) + exp(-abs(p.x) * k) * exp(-abs(p.y) * 4.5)) * .8 * exp(-d * 1.2);
+  }`;
+
+// 运动拉伸的面向镜头四边形：头尾两个裁剪空间位置 → 沿运动方向的长条，静止时是以头为中心的方形。
+// 调用方需声明 varying vec2 vUv（x 沿运动方向 -1 尾 → 1 头，y 横向）与 varying float vStretch（0 星芒 → 1 拉丝）
+export const GLSL_BILLBOARD = `
+  vec4 stretchQuad(vec4 head, vec4 tail, vec2 corner, float widPx, float stretch, vec2 viewport) {
+    vec2 ar = vec2(viewport.x / viewport.y, 1.);
+    vec2 hs = head.xy / head.w, d = (hs - tail.xy / tail.w) * ar;
+    float speedPx = length(d) * viewport.y * .5;
+    d = length(d) > 1e-6 ? normalize(d) : vec2(1., 0.);
+    float ext = min(speedPx * stretch, widPx * 14.);           // 拉丝最多 14 倍宽
+    vec2 n = vec2(-d.y, d.x);
+    vStretch = clamp(ext / widPx * .8, 0., 1.);
+    vUv = corner;
+    vec2 off = (-d * ext * .5 + d * corner.x * (widPx + ext * .5) + n * corner.y * widPx) / ar;
+    return vec4(hs + off * 2. / viewport, head.z / head.w, 1.);
+  }`;
+
+// 拉丝的截面亮度：静止时是旋转星芒，运动时沿 vUv.y 变成细线、朝头部渐亮
+export const GLSL_STREAK_FRAG = `
+  float streakShape(vec2 uv, float stretch, float rot, float px) {
+    float along = smoothstep(-1., -.3, uv.x) * (1. - smoothstep(.5, 1., uv.x));   // 两端都收到 0，四边形边缘不留硬边
+    float line = exp(-abs(uv.y) * 2.6) * (1. - uv.y * uv.y) * (.18 + .82 * along);
+    return mix(starShape(uv, rot, px), line, stretch);
+  }`;
+
+// 三维值噪声（礼物显形用）
+export const GLSL_NOISE = `
+  float hash31(vec3 p){ p = fract(p * .1031); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+  float vnoise(vec3 p){
+    vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+    return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), f.x), mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x), mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  }`;
+
+// 给每个粒子铺一个四边形（4 顶点 / 6 索引），aCorner ∈ [-1,1]²；attrs = { 名称: [分量数, 每粒子的数组] }，
+// 按粒子重复四份。配合 GLSL_BILLBOARD 做出星芒 / 拉丝等点精灵画不了的形状。position 必须包含在 attrs 里
+export function quadGeometry(count, attrs = {}) {
+  const geo = new THREE.BufferGeometry(), corner = new Float32Array(count * 8), idx = new Uint32Array(count * 6);
+  for (let i = 0; i < count; i++) {
+    corner.set([-1, -1, 1, -1, 1, 1, -1, 1], i * 8);
+    idx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6);
+  }
+  geo.setAttribute("aCorner", new THREE.BufferAttribute(corner, 2));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  for (const [name, [itemSize, arr]] of Object.entries(attrs)) {
+    const out = new Float32Array(count * itemSize * 4);
+    for (let i = 0; i < count * 4; i++) for (let k = 0; k < itemSize; k++) out[i * itemSize + k] = arr[Math.floor(i / 4) * itemSize + k];
+    geo.setAttribute(name, new THREE.BufferAttribute(out, itemSize));
+  }
+  return geo;
+}
+
+/* ————— 更多程序化贴图 ————— */
+
+function canvasTexture(size, draw) {
+  const c = document.createElement("canvas"); c.width = c.height = size;
+  draw(c.getContext("2d"), size);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// 放射状光束：长短不一的细楔形从中心射出，用作主体背后的“圣光”
+export function raysTexture() {
+  return canvasTexture(512, (g, N) => {
+    g.globalCompositeOperation = "lighter";
+    const rng = createRng(404);
+    for (let i = 0; i < 44; i++) {
+      const a = i / 44 * Math.PI * 2 + rng.range(-.04, .04), len = N * rng.range(.3, .5), w = rng.range(.006, .022);
+      g.save(); g.translate(N / 2, N / 2); g.rotate(a);
+      const grd = g.createLinearGradient(0, 0, len, 0);
+      grd.addColorStop(0, "rgba(255,255,255,.55)"); grd.addColorStop(.35, "rgba(255,255,255,.16)"); grd.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = grd; g.beginPath(); g.moveTo(0, -w * len * .25); g.lineTo(len, -w * len); g.lineTo(len, w * len); g.lineTo(0, w * len * .25); g.fill();
+      g.restore();
+    }
+  });
+}
+
+// 爆发星芒：八长八短十六道光针 + 亮核，用作开盒 / 爆散瞬间的冲击闪光
+export function burstTexture() {
+  return canvasTexture(256, (g, N) => {
+    g.globalCompositeOperation = "lighter";
+    const core = g.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N * .16);
+    core.addColorStop(0, "rgba(255,255,255,1)"); core.addColorStop(.5, "rgba(255,255,255,.35)"); core.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = core; g.fillRect(0, 0, N, N);
+    g.lineCap = "round";
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * Math.PI * 2 + (i % 2) * .12, len = i % 2 ? N * .48 : N * .3, wid = i % 2 ? 2.6 : 1.4;
+      for (const sgn of [1, -1]) {
+        const ex = N / 2 + Math.cos(a) * len * sgn, ey = N / 2 + Math.sin(a) * len * sgn;
+        const grd = g.createLinearGradient(N / 2, N / 2, ex, ey);
+        grd.addColorStop(0, "rgba(255,255,255,.95)"); grd.addColorStop(.4, "rgba(255,255,255,.3)"); grd.addColorStop(1, "rgba(255,255,255,0)");
+        g.strokeStyle = grd; g.lineWidth = wid;
+        g.beginPath(); g.moveTo(N / 2, N / 2); g.lineTo(ex, ey); g.stroke();
+      }
+    }
+  });
+}
+
+// 细长的横向光条：变形镜头光斑（anamorphic flare）用
+export function streakTexture() {
+  return canvasTexture(256, (g, N) => {
+    const img = g.createImageData(N, N), d = img.data;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const u = (x + .5) / N * 2 - 1, v = (y + .5) / N * 2 - 1;
+      const a = Math.exp(-u * u * 3.2) * Math.exp(-v * v * 220.) + Math.exp(-u * u * 14.) * Math.exp(-v * v * 60.) * .8;
+      const i = (y * N + x) * 4;
+      d[i] = 255; d[i + 1] = 255 - 40 * (1 - Math.exp(-u * u * 14.)); d[i + 2] = 255; d[i + 3] = Math.round(Math.min(1, a) * 255);
+    }
+    g.putImageData(img, 0, 0);
+  });
+}
+
+// 柔边圆环：冲击波用
+export function ringTexture() {
+  return canvasTexture(256, (g, N) => {
+    const grd = g.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N / 2);
+    grd.addColorStop(0, "rgba(255,255,255,0)"); grd.addColorStop(.87, "rgba(255,255,255,0)");
+    grd.addColorStop(.945, "rgba(255,255,255,1)"); grd.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = grd; g.fillRect(0, 0, N, N);
+  });
+}
+
+/* ————— 实体材质的“星尘凝形” ————— */
+
+// 给不透明材质加显形：uDissolve 0 → 1 时，表面自下而上、带噪声地浮现，前沿发出 uGlowColor 的光。
+// 用 discard 实现，材质仍是不透明的（倒影的镜像判定依赖这一点）。u 需含
+// { uDissolve, uSweep（掠过的光泽位置，≥ 10 关闭）, uGlowColor, uDissolveY0（底）, uDissolveH（总高） }；
+// 镜像克隆共用同一组 uniform
+export function addDissolve(mat, u) {
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, u);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vDissP; varying float vDissY;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvDissP = position; vDissY = abs((modelMatrix * vec4(position, 1.)).y);");   // abs：倒影（scale.y = -1）同步显形
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>\nvarying vec3 vDissP; varying float vDissY;\nuniform float uDissolve, uDissolveY0, uDissolveH, uSweep;\nuniform vec3 uGlowColor;\n${GLSL_NOISE}`)
+      .replace("#include <alphatest_fragment>", `
+        float dGrad = clamp((vDissY - uDissolveY0) / uDissolveH, 0., 1.);
+        float dN = vnoise(vDissP * 14.) * .7 + vnoise(vDissP * 38.) * .3;
+        float dTh = mix(1.1 + dGrad * 1.2, -.2, uDissolve);     // 阈值面自下而上扫过：底部先显形，顶部最后
+        if (dN < dTh) discard;
+        float dEdge = 1. - smoothstep(0., .22, dN - dTh);       // 紧贴前沿的一圈发亮
+        // 显形完成后一道斜向掠过的光泽（uSweep 超出范围时为 0）
+        float dQ = (vDissP.y * .8 + vDissP.x * .55 + vDissP.z * .3 - uSweep) * 4.5;
+        float dSweep = exp(-dQ * dQ) * (1. - smoothstep(2.2, 3., uSweep));
+        #include <alphatest_fragment>`)
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += uGlowColor * (dEdge * dEdge + dSweep * .45);");
+  };
+  mat.customProgramCacheKey = () => "noel-dissolve";
+  return mat;
 }

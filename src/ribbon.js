@@ -2,7 +2,7 @@
 // 灯泡沿同一条中线等弧长排布，缎带牵到哪里亮到哪里，并作为光源照亮附近的针叶。
 
 import * as THREE from "three";
-import { stripGeo, phaseT, easeInOutSine, flareTexture } from "./lib.js";
+import { stripGeo, quadGeometry, phaseT, easeInOutSine, smoothstep, flareTexture } from "./lib.js";
 import { envelope } from "./tree.js";
 import { PHASE } from "./timeline.js";
 
@@ -25,7 +25,7 @@ function satinMaterial(color, keyDir, mirror = false) {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide, transparent: true, depthWrite: true,
     uniforms: {
-      uProgress: { value: 0 }, uTime: { value: 0 }, uMirror: { value: mirror ? 1 : 0 },
+      uProgress: { value: 0 }, uTime: { value: 0 }, uMirror: { value: mirror ? 1 : 0 }, uGlow: { value: 0 },
       uColor: { value: new THREE.Color(color) }, uKey: { value: keyDir },
     },
     vertexShader: `
@@ -39,7 +39,7 @@ function satinMaterial(color, keyDir, mirror = false) {
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
-      uniform float uProgress, uTime, uMirror; uniform vec3 uColor, uKey;
+      uniform float uProgress, uTime, uMirror, uGlow; uniform vec3 uColor, uKey;
       varying vec2 vUv; varying vec3 vN, vT, vS, vV; varying float vY;
       void main(){
         if (vUv.x > uProgress) discard;
@@ -47,14 +47,16 @@ function satinMaterial(color, keyDir, mirror = false) {
         vec3 V = normalize(vV), S = normalize(vS);
         vec3 L = normalize(uKey);
         float diff = .5 + .5 * dot(N, L);
-        float rim = pow(1. - abs(dot(N, V)), 2.4);
+        float rim = pow(max(1. - abs(dot(N, V)), 0.), 2.4);   // 底数夹紧：正对镜头的面 |dot| 可能因舍入略大于 1
         vec3 H = normalize(L + V);
         float sinTH = sqrt(max(0., 1. - dot(S, H) * dot(S, H)));
         float spec = pow(sinTH, 42.) * step(0., dot(N, H)) * 1.5;
         float flow = .84 + .16 * sin(uTime * 1.6 - vUv.x * 30.);                 // 沿缎带流动的光泽
         float lead = uProgress < 1. ? smoothstep(.86, 1., vUv.x / uProgress) * 1.5 : 0.;   // 牵引端发亮
+        float edge = smoothstep(.55, .97, abs(vUv.y * 2. - 1.));   // 两条边缘：牵完后亮起的发光镶边
         vec3 col = (uColor * (.22 + .46 * diff) * flow + uColor * .1
-                  + vec3(1., .9, .95) * (rim * .26 + spec * .32) + vec3(1., .8, .9) * lead * .4);
+                  + vec3(1., .9, .95) * (rim * .26 + spec * .32) + vec3(1., .8, .9) * lead * .4
+                  + mix(uColor, vec3(1., .92, .97), .25) * edge * uGlow * .5);
         float a = .95;
         if (uMirror > .5) a *= .1 * exp(-max(0., vY) * 2.4);   // 缎带很亮，倒影要压得很淡
         gl_FragColor = vec4(min(col, vec3(1.25)), a);          // 限幅：高光再亮也别把泛光炸开
@@ -98,7 +100,7 @@ export function createRibbon({ TREE, pixelRatio, bulbs = 84 }) {
   const tan = i => new THREE.Vector3().subVectors(pts[Math.min(i + 1, pts.length - 1)], pts[Math.max(i - 1, 0)]).normalize();
 
   // 缎带：面朝树冠外侧，绕切线轻微扭转，像随手搭上去的
-  const geo = stripGeo(pts, .082, null, {
+  const geo = stripGeo(pts, .062, null, {
     cols: 2, extra: true,
     faceAt: (t, i) => {
       const p = pts[i], f = (p.y - TREE.y0) / TREE.h, r = Math.hypot(p.x, p.z - TREE.z) || 1;
@@ -138,6 +140,35 @@ export function createRibbon({ TREE, pixelRatio, bulbs = 84 }) {
   bulbTwin.material.uniforms.uPx.value = pixelRatio;
   mirror.add(bulbTwin);
 
+  // 灯泡的大光晕：每颗灯一个面向镜头的四边形（点精灵有尺寸上限，画不出足够大的柔光）
+  const haloMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { uTime: { value: 0 }, uProgress: { value: 0 }, uPx: { value: pixelRatio }, uScale: { value: 700 }, uViewport: { value: new THREE.Vector2(1, 1) } },
+    vertexShader: `
+      attribute vec2 aCorner; attribute float aU, aPhase; attribute vec3 aColor;
+      uniform float uTime, uProgress, uPx, uScale; uniform vec2 uViewport;
+      varying vec3 vC; varying float vA; varying vec2 vCorner;
+      void main(){
+        vec4 mv = modelViewMatrix * vec4(position, 1.);
+        float lit = smoothstep(aU, aU + .03, uProgress);
+        float chase = .5 + .5 * sin(uTime * 2.6 - aPhase);
+        float hw = min(.55 * uScale * uPx / max(-mv.z, .1), 160. * uPx);
+        vec4 clip = projectionMatrix * mv;
+        vC = aColor * (1. + chase * .8); vA = lit * (.1 + .14 * chase); vCorner = aCorner;
+        clip.xy += aCorner * hw * 2. / uViewport * clip.w;
+        gl_Position = clip;
+      }`,
+    fragmentShader: `
+      varying vec3 vC; varying float vA; varying vec2 vCorner;
+      void main(){
+        float a = exp(-dot(vCorner, vCorner) * 3.2) * vA;
+        if (a < .003) discard;
+        gl_FragColor = vec4(vC, a);
+      }`,
+  });
+  const halos = new THREE.Mesh(quadGeometry(n, { position: [3, bp], aU: [1, bu], aPhase: [1, bph], aColor: [3, bc] }), haloMat);
+  halos.frustumCulled = false; halos.renderOrder = 3; group.add(halos);
+
   // 牵引端：星芒 + 柔光
   const flare = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTexture(), color: 0xfff0f6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTexture(), color: 0xff9cc6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, rotation: .6 }));
@@ -147,7 +178,8 @@ export function createRibbon({ TREE, pixelRatio, bulbs = 84 }) {
   function update(T) {
     const tR = phaseT(PHASE.ribbon, T), prog = easeInOutSine(tR);
     mesh.visible = tR > 0; bulbPts.visible = tR > 0; mirror.visible = tR > 0;
-    for (const m of [satin, satinTwin]) { m.uniforms.uProgress.value = prog; m.uniforms.uTime.value = T; }
+    halos.visible = tR > 0; haloMat.uniforms.uProgress.value = prog; haloMat.uniforms.uTime.value = T;
+    for (const m of [satin, satinTwin]) { m.uniforms.uProgress.value = prog; m.uniforms.uTime.value = T; m.uniforms.uGlow.value = smoothstep(.7, 1, tR); }
     for (const m of [bulbMat, bulbTwin.material]) { m.uniforms.uProgress.value = prog; m.uniforms.uTime.value = T; }
     for (let i = 0; i < light.length; i++) {   // 光源亮度：与灯泡着色器同一套公式
       const chase = .5 + .5 * Math.sin(T * 2.6 - i * .52), lit = Math.min(1, Math.max(0, (prog - bu[i]) / .03));

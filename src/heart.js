@@ -2,7 +2,7 @@
 // 带着旋涡飞入各自的位置；亮边、表面、内芯三层密度不同，缓慢摇转让体积感读得出来。
 
 import * as THREE from "three";
-import { createRng, sampleSurface, clamp01, phaseT, easeOutBack } from "./lib.js";
+import { createRng, sampleSurface, clamp01, phaseT, easeOutBack, smoothstep, raysTexture, GLSL_STAR } from "./lib.js";
 import { PHASE } from "./timeline.js";
 
 const TAU = Math.PI * 2;
@@ -114,6 +114,37 @@ export function createHeart({ count = 3200, pixelRatio = 1, softTex = null }) {
   points.frustumCulled = false; points.renderOrder = 3; group.add(points);
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xff8fbc, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
   glow.scale.set(2.4, 2.4, 1); group.add(glow);
+  // 背后的光芒：爱心成型后亮起，随心跳涌动
+  const rays = new THREE.Sprite(new THREE.SpriteMaterial({ map: raysTexture(), color: 0xff9cc6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  rays.scale.set(5.6, 5.6, 1); rays.position.z = -.25; group.add(rays);
+  // 环绕的小星：倾斜环带上绕爱心公转
+  const ON = 150, oSeed = new Float32Array(ON * 3), oPos = new Float32Array(ON * 3), oRng = createRng(515);
+  for (let i = 0; i < ON; i++) oSeed.set([oRng() * TAU, oRng.range(.85, 1.25), oRng()], i * 3);
+  const orbMat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { uTime: { value: 0 }, uPx: { value: pixelRatio }, uScale: { value: 700 }, uOn: { value: 0 } },
+    vertexShader: `
+      attribute vec3 aSeed;   // x 相位 / y 半径 / z 尺寸
+      uniform float uTime, uPx, uScale, uOn; varying float vA, vPx, vSeed;
+      void main(){
+        float a = aSeed.x + uTime * (.45 + aSeed.y * .45);
+        vec3 p = vec3(cos(a) * aSeed.y, sin(a + aSeed.x * 3.) * .1 + .04, sin(a) * aSeed.y * .5);
+        vec4 mv = modelViewMatrix * vec4(p, 1.);
+        float tw = .5 + .5 * sin(uTime * 5. + aSeed.x * 20.);
+        gl_PointSize = (.028 + aSeed.z * .04) * uScale * uPx / max(-mv.z, .1);
+        vA = uOn * (.3 + .7 * tw); vPx = 1. / max(gl_PointSize, 1.); vSeed = aSeed.x;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: GLSL_STAR + `
+      varying float vA, vPx, vSeed;
+      void main(){
+        float a = starShape(gl_PointCoord * 2. - 1., vSeed * 6.283, vPx) * vA;
+        if (a < .003) discard;
+        gl_FragColor = vec4(vec3(1., .9, .95) * 1.5, a);
+      }`,
+  });
+  const orbiters = new THREE.Points(new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(oPos, 3)).setAttribute("aSeed", new THREE.BufferAttribute(oSeed, 3)), orbMat);
+  orbiters.frustumCulled = false; orbiters.renderOrder = 3; group.add(orbiters);
   const twin = new THREE.Points(geo, mirrorMat), mirror = new THREE.Group();   // 地面倒影用的孪生体，跟随爱心整体运动
   twin.frustumCulled = false; twin.renderOrder = 3; mirror.add(twin);
 
@@ -127,6 +158,8 @@ export function createHeart({ count = 3200, pixelRatio = 1, softTex = null }) {
     mirror.position.copy(group.position); mirror.rotation.copy(group.rotation); mirror.scale.copy(group.scale);
     for (const m of [mat, mirrorMat]) { m.uniforms.uTime.value = T; m.uniforms.uGrow.value = tH; }
     glow.material.opacity = Math.min(tH * 3, 1) * (.13 + pulse * .14 + Math.sin(T * 2.4) * .03);
+    rays.material.opacity = Math.min(tH * 2, 1) * (.1 + pulse * .2); rays.material.rotation = T * .06;
+    orbMat.uniforms.uTime.value = T; orbMat.uniforms.uOn.value = smoothstep(0, .5, tH);
   }
   update(0);
   return { group, mirror, update };

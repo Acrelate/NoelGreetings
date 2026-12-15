@@ -14,8 +14,8 @@ export function createBackdrop(camera) {
       void main(){
         vec2 p = (vUv - vec2(.5, .56)) * vec2(uAspect, 1.);
         float d = length(p);
-        float glow = pow(max(0., 1. - d / .8), 2.6);               // 主体身后一团柔光
-        float low = smoothstep(.45, -.7, p.y) * .22;               // 靠近地面处略亮，托住倒影
+        float glow = pow(max(0., 1. - d / .74), 3.) * .8;         // 主体身后一团柔光
+        float low = smoothstep(.45, -.7, p.y) * .16;               // 靠近地面处略亮，托住倒影
         gl_FragColor = vec4(uInner * glow + uInner * low, 1.);
       }`,
   });
@@ -44,7 +44,11 @@ export function createMirror() {
     if (!dimmed.has(mat)) {
       const m = mat.clone();
       m.transparent = true; m.opacity = .24; m.depthWrite = false;
-      m.onBeforeCompile = shader => {   // 倒影越深入地面越淡，像磨砂黑镜面
+      const own = mat.onBeforeCompile.bind(mat);   // 原材质自己的注入（如礼物的“星尘凝形”）要在倒影里同步生效
+      const ownKey = mat.customProgramCacheKey();  // 原材质的着色器变体要带进缓存键，否则同类材质的倒影会共用错的程序
+      m.onBeforeCompile = shader => {
+        own(shader);
+        // 倒影越深入地面越淡，像磨砂黑镜面
         const decl = `varying float vFloorY;`;
         shader.vertexShader = shader.vertexShader
           .replace("#include <common>", `#include <common>
@@ -62,6 +66,7 @@ export function createMirror() {
           .replace("#include <opaque_fragment>", `diffuseColor.a *= exp(min(0., vFloorY) * 2.4);
             #include <opaque_fragment>`);
       };
+      m.customProgramCacheKey = () => ownKey + "|mirror";
       dimmed.set(mat, m);
     }
     return dimmed.get(mat);

@@ -4,7 +4,7 @@
 //   node tests/run-tests.mjs
 //
 // 覆盖：
-//   1. 页面无脚本错误，3D 引擎成功启动
+//   1. 页面无脚本错误，3D 引擎成功启动；全时间线 HDR 缓冲没有 NaN / Inf（着色器回归）
 //   2. 开盖 / 落盖时间线边界（2.4 / 3.7 / 10.3 / 12.5s）逐帧连续，无阶跃
 //   3. 2.2–13.0s 全程扫描，确认没有隐藏的阶跃
 //   4. 盒盖无 easeOutBack 过冲；合盖时姿态与灯光回到原位
@@ -12,7 +12,7 @@
 //   6. ?t=2.4&pause 的定格画面与运行到 2.4s 的状态一致
 //   7. 跳过 / 重播按钮、prefers-reduced-motion 行为
 //   8. 手机、平板横竖屏和桌面的祝福布局
-//   9. 关键帧截图 + 每帧耗时统计（写入 tests/artifacts）
+//   9. 关键帧截图（入场 / 开盒 / 螺旋 / 爆散 / 星盘 / 成树 / 终场）+ 每帧耗时统计（写入 tests/artifacts）
 
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
@@ -28,9 +28,9 @@ const ARTIFACTS = resolve(process.env.NOEL_ARTIFACTS || resolve(HERE, "artifacts
 const PROFILE = resolve(HERE, ".chrome-profile");
 const SHOTS_ONLY = process.env.NOEL_SHOTS_ONLY === "1";
 const SHOTS = [
-  [2.35, "open-2.35"], [2.45, "open-2.45"], [2.8, "open-2.80"],
-  [3.3, "open-3.30"], [10.29, "close-10.29"], [10.4, "close-10.40"],
-  [12.49, "close-12.49"], [12.6, "close-12.60"], [19.7, "final-19.70"],
+  [0.7, "entrance-0.70"], [1.05, "entrance-1.05"], [2.35, "open-2.35"], [2.45, "open-2.45"], [2.8, "open-2.80"],
+  [3.3, "open-3.30"], [7.2, "spiral-7.20"], [9.85, "scatter-9.85"], [10.29, "close-10.29"], [10.4, "close-10.40"], [10.6, "disc-10.60"],
+  [12.49, "close-12.49"], [12.6, "close-12.60"], [13.8, "form-13.80"], [19.7, "final-19.70"],
 ];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -301,6 +301,36 @@ async function main() {
     })()`);
     check("time=2.4 采样值均为有限数", finite);
 
+    // 全时间线画面回归：着色器里一个负底数的 pow、一次零向量归一化，会让开了 MSAA 的画面整帧发黑
+    // （NaN 经多重采样解析扩散成大块黑斑）。逐时刻把场景渲进 HDR 缓冲、读回半精度浮点，
+    // 统计指数位全 1 的像素（NaN / Inf）。冲击瞬间单独加测：闪光、变焦、光束都开在那几帧。
+    const nan = await evaluate(cdp, `(async () => {
+      const n = window.__noel;
+      if (!n.post) return { skipped: true };   // 改动前的版本没有后期模块（NOEL_ROOT 指向旧目录做前后对比时）
+      const { renderer, post, scene, camera } = n, seek = n.seek;
+      const rt = post.sceneRT, buf = new Uint16Array(rt.width * rt.height * 4), bad = [];
+      const times = [];
+      for (let t = 0; t <= 34; t += .25) times.push(+t.toFixed(2));
+      for (const t of [1.01, 1.04, 2.75, 3.7, 9.74, 9.8, 12.51, 18.95]) if (!times.includes(t)) times.push(t);
+      for (const t of times) {
+        seek(t);
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+        renderer.setRenderTarget(rt);
+        renderer.render(scene, camera);
+        renderer.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, buf);
+        let count = 0;
+        for (let i = 0; i < buf.length; i++) if (((buf[i] >> 10) & 31) === 31) count++;
+        if (count) bad.push([t, count]);
+      }
+      renderer.setRenderTarget(null);
+      seek(0);
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+      return { samples: times.length, bad };
+    })()`);
+    if (nan.skipped) console.log("  · HDR NaN 扫描跳过（该版本没有 post 模块）");
+    else check(`全时间线 HDR 缓冲无 NaN / Inf（${nan.samples} 个时刻）`, nan.bad.length === 0,
+      nan.bad.map(([t, c]) => `t=${t}s ×${c}`).join(", "));
+
     /* ————— 2. 边界连续性 ————— */
     console.log("\n[2] 时间线边界连续性（±0.5ms）");
     const boundaries = await evaluate(cdp, `(() => {
@@ -509,7 +539,7 @@ async function main() {
       await writeFile(resolve(ARTIFACTS, "mobile-final-19.70.png"), Buffer.from(data, "base64"));
     }
     await cdp.send("Emulation.clearDeviceMetricsOverride");
-    check("截图输出完成", SHOTS.length === 9, `${SHOTS.length} 张桌面 + 2 张手机 + 1 张平板`);
+    check("截图输出完成", SHOTS.length === 15, `${SHOTS.length} 张桌面 + 2 张手机 + 1 张平板`);
 
     /* ————— 10. 性能 ————— */
     console.log(`\n[10] 帧耗时（真实播放，${HEADFUL ? "headful GPU" : "headless SwiftShader"}）`);

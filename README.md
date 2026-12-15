@@ -6,7 +6,11 @@ NoelGreetings turns a simple Christmas wish into a memorable little surprise. It
 
 ## Experience
 
-- A choreographed 3D sequence: a gift box opens, a spiral of light rises, particles form a Christmas tree, and a pink ribbon and heart complete the scene
+- A choreographed 3D sequence: star streaks converge into the gift box, the lid opens, a spiral of light rises and bursts into a rotating star disc, the disc gathers into a funnel that grows the Christmas tree from the ground up, and a pink ribbon and heart complete the scene
+- A particle entrance: thousands of star streaks fly in from a shell around the stage and land on the gift's surface, the box materializes through a noise dissolve with a glowing edge, and the impact sends out a shockwave ring, a floor wave, and a rotating magic circle
+- A starlight vortex after the gift opens: a floor galaxy with logarithmic spiral arms, a six-strand tornado of star trails around the tree axis, and a fountain of sparks from the open box; the comet bursts at the top of its spiral and the star disc spins up before it collapses into the tree-shaped funnel
+- Tree formation with a visible growth front: a glowing ring rises from the trunk to the tip, the branch skeleton shows through as light wires, and star-shaped glitter, gold flecks, and frost points settle into the needles
+- Cinematic post-processing: two bloom layers, anamorphic streaks, god rays, zoom blur and camera shake on impacts, ACES tone mapping with a pink split-tone grade, and 4× MSAA on desktop GPUs
 - Procedurally modeled props, built entirely in code: a rounded gift box with a hollow body, a full cross-wrap of satin ribbon, a plush bow, and two smaller presents under the tree
 - A fir tree grown from a branch skeleton, dressed in needle particles, glossy baubles, and a satin garland with chase-lit bulbs that light the needles around them
 - A volumetric particle heart with a heartbeat, snowfall, and a mirrored floor
@@ -34,12 +38,14 @@ Open http://localhost:8000.
 ## Tech stack
 
 - Three.js r170 — 3D rendering (vendored locally; no runtime CDN dependency)
-- EffectComposer and UnrealBloomPass — post-processing glow, followed by a custom output pass that applies ACES tone mapping and sRGB encoding with dithering
-- Custom GLSL shaders — star-dust and needle particles, satin, bulbs, light beam, snow
+- A custom HDR post pipeline (`src/post.js`) — the scene renders into a half-float target (4× MSAA on desktop GPUs), passes through two bloom layers (a tight glow and a wide, dream-like haze), then anamorphic streaks, radial god rays, impact zoom blur, and a final composite with ACES tone mapping, saturation, pink split-toning, vignette, film grain, and dithering
+- Custom GLSL shaders — star-dust and needle particles, entrance streaks, the vortex, the gift's dissolve, the magic circle, satin, bulbs, light beam, snow
 - Procedural geometry and textures — rounded boxes, swept ribbon strips, an extruded heart, and a studio environment map; no external models or image assets
 - Native HTML, CSS, and JavaScript — no framework or build tooling
 
-The whole scene is a pure function of one master clock, so skip and replay only move time. Every particle system is deterministic: seeds are fixed at load time, the comet tail's birth times and jitter are baked once, and positions are derived from `T` — nothing is spawned with `Math.random()` during playback, so the same `T` always produces the same frame. Tree generation is seeded as well, which keeps the same tree shape at any particle budget: 54,000 particles on desktop GPUs and 15,000 on small screens or software renderers.
+The whole scene is a pure function of one master clock, so skip and replay only move time. Every particle system is deterministic: seeds are fixed at load time, the comet tail's birth times and jitter are baked once, and positions are derived from `T` — nothing is spawned with `Math.random()` during playback, so the same `T` always produces the same frame. Tree generation is seeded as well, which keeps the same tree shape at any particle budget: 54,000 particles on desktop GPUs and 15,000 on small screens or software renderers. The entrance (2,600 star streaks) and the vortex (about 7,300 particles) follow the same rule and run at 35% of those counts on the low tier.
+
+The quality tier is picked at load time: software renderers and screens whose shorter side is under 700 px get the low tier (fewer particles, no floor reflection, no MSAA, no wide bloom and streak/god-ray passes, a 0.5 pixel ratio on software renderers); everything else gets the full tier at up to 1.75× device pixel ratio.
 
 The master loop advances by the real frame delta, capped at 250 ms per frame. The cap prevents a huge visual jump after a tab switch or shader compile; normal frame times are below it. Playback never rewinds on its own — only the replay button resets the clock to zero.
 
@@ -50,9 +56,11 @@ Google Fonts are loaded as an optional enhancement. If the network is unavailabl
 Append query parameters to `index.html` to inspect a specific moment:
 
 - `?t=15.9&pause` — load the scene frozen at 15.9 seconds
-- `?debug` — expose the renderer, scene, camera, and a `seek(t)` helper on `window.__noel`
+- `?debug` — expose the renderer, scene, camera, post pipeline, and a `seek(t)` helper on `window.__noel`
+- `?hq` / `?lq` — force the desktop or the low quality tier; `?hq` also renders at a 1× pixel ratio, so the full-quality frame can be captured on a software renderer
+- `?nomsaa` — turn off MSAA on the desktop tier
 
-With `?debug`, `window.__noel.sample(t)` evaluates the scene state at time `t` without moving the playhead and returns the lid pose, light intensities, glow levels, bloom strength, and the CPU time of that evaluation. `window.__noel.perf.frames` records `[frameMs, T]` for the last 2,400 frames.
+With `?debug`, `window.__noel.sample(t)` evaluates the scene state at time `t` without moving the playhead and returns the lid pose, light intensities, glow levels, bloom strength, and the CPU time of that evaluation. `window.__noel.perf.frames` records `[frameMs, T]` for the last 2,400 frames. `window.__noel.post` exposes the post pipeline (`fx` holds the impact flash, zoom, rays, and light position; `opt.dream` and `opt.fx` toggle the passes), and `entrance` / `vortex` expose their particle systems.
 
 ## Tests
 
@@ -62,7 +70,7 @@ End-to-end browser checks run against a real WebGL page through the DevTools pro
 node tests/run-tests.mjs
 ```
 
-The suite checks that the scene starts without script errors, that the open/close boundaries (2.4 s, 3.7 s, 10.3 s, 12.5 s) and the full 2.2–13.0 s range are continuous, that the lid never overshoots, that identical `T` values produce identical states, that `?t=2.4&pause` matches live playback, and that skip/replay still work. It also checks the complete greeting against the projected tree and the controls at phone, tablet and desktop sizes, including orientation changes. It writes 12 screenshots and per-phase frame timings to `tests/artifacts/` (gitignored).
+The suite checks that the scene starts without script errors, that the HDR frame buffer contains no NaN or Inf pixels at 144 moments along the timeline (a single unguarded `pow` in a shader is enough to black out an MSAA frame), that the open/close boundaries (2.4 s, 3.7 s, 10.3 s, 12.5 s) and the full 2.2–13.0 s range are continuous, that the lid never overshoots, that identical `T` values produce identical states, that `?t=2.4&pause` matches live playback, and that skip/replay still work. It also checks the complete greeting against the projected tree and the controls at phone, tablet and desktop sizes, including orientation changes. It writes 18 screenshots (15 desktop key frames from the entrance to the finale, 2 phone, 1 tablet) and per-phase frame timings to `tests/artifacts/` (gitignored).
 
 Headless Chrome falls back to SwiftShader here, so the absolute frame times are software-renderer numbers, not desktop-GPU numbers. Use them to compare phases or before/after runs; the same report includes the CPU time of `updateScene(t)` so animation-side cost can be separated from rasterization. Set `NOEL_HEADFUL=1` to launch a visible Chrome window with the real GPU; that path uses the full 54,000-particle desktop budget and held 16.7 ms p50 across idle/open/spiral/scatter on the RTX 5070 test machine.
 
@@ -74,10 +82,13 @@ Requirements: Node.js 22+ (global `WebSocket`) and Chrome/Edge. Set `CHROME_PATH
 .
 ├── index.html
 ├── src/
-│   ├── main.js      # renderer, post-processing, star-dust pool, camera choreography, master loop
+│   ├── main.js      # renderer, star-dust pool, camera choreography, impact effects, master loop
+│   ├── post.js      # HDR post pipeline: MSAA target, two bloom layers, streaks, god rays, grading
+│   ├── entrance.js  # star-streak convergence, gift dissolve, shockwave, magic circle
+│   ├── vortex.js    # floor galaxy, star-trail tornado, spark fountain after the gift opens
 │   ├── lib.js       # easing, seeded RNG, procedural textures and geometry helpers
 │   ├── gift.js      # gift boxes, bows, ribbons, light beam
-│   ├── tree.js      # branch skeleton, needle particles, trunk, baubles
+│   ├── tree.js      # branch skeleton, needle particles, growth front, trunk, baubles
 │   ├── ribbon.js    # satin garland and chase-lit bulbs
 │   ├── heart.js     # particle heart
 │   ├── snow.js      # snowfall and background stardust
@@ -90,7 +101,7 @@ Requirements: Node.js 22+ (global `WebSocket`) and Chrome/Edge. Set `CHROME_PATH
 │   └── run-tests.mjs # CDP browser checks, screenshots, frame timings
 ├── vendor/
 │   ├── three.module.js
-│   └── jsm/         # OrbitControls and post-processing addons
+│   └── jsm/         # OrbitControls, UnrealBloomPass and its dependencies
 ├── LICENSE
 └── vendor/THREE-LICENSE
 ```

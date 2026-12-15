@@ -1,17 +1,16 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
-import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { createPost } from "./post.js";
 import {
   clamp01, phaseT, easeOutCubic, easeInOutCubic, easeInOutSine, smoothstep,
-  createRng, glowTexture, flareTexture, studioEnv, trailStrip,
+  createRng, glowTexture, flareTexture, studioEnv, trailStrip, streakTexture, shake, GLSL_STAR,
 } from "./lib.js";
 import { PHASE, SHOW_END, UNLOCK_AT, REPLAY_AT } from "./timeline.js";
 import { createEditor, createMessage } from "./ui.js";
 import { createMusic } from "./music.js";
 import { createGifts, GIFT_LAYOUT } from "./gift.js";
+import { createEntrance, createMagicCircle, ARRIVE } from "./entrance.js";
+import { createVortex } from "./vortex.js";
 import { treeTargets, needleMaterial, createTree } from "./tree.js";
 import { createRibbon } from "./ribbon.js";
 import { createHeart } from "./heart.js";
@@ -30,15 +29,17 @@ const TREE = { y0: 0.55, h: 7.1, r: 2.45, z: -0.25 };   // 树冠底部高度、
 const GIFT_TOP = new THREE.Vector3(GIFT_LAYOUT[0].x, 1.1, GIFT_LAYOUT[0].z);   // 主礼物盒口（树干前方）
 const HEART_Y = TREE.y0 + TREE.h + 0.72;
 
+const qs = new URLSearchParams(location.search);
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" });
 const glInfo = renderer.getContext().getExtension("WEBGL_debug_renderer_info");
 const gpuName = glInfo ? String(renderer.getContext().getParameter(glInfo.UNMASKED_RENDERER_WEBGL)) : "";
 const softwareGPU = /swiftshader|llvmpipe|software|basic render/i.test(gpuName);
-// 规模档位：桌面 GPU 全量；软件渲染 / 小屏（手机）减量。树形由固定种子决定，减量后不变
-const lowEnd = softwareGPU || Math.min(innerWidth, innerHeight) < 700;
+// 规模档位：桌面 GPU 全量；软件渲染 / 小屏（手机）减量。树形由固定种子决定，减量后不变。
+// 调试参数 ?hq / ?lq 可强制档位（?hq 同时按 1 倍像素比出图，便于在软件渲染下看全量画面）
+const lowEnd = qs.has("hq") ? false : qs.has("lq") ? true : softwareGPU || Math.min(innerWidth, innerHeight) < 700;
 const COUNT = lowEnd ? 15000 : 54000, BULBS = lowEnd ? 28 : 84;
 // 软件渲染没有 GPU 可用：降低内部分辨率换帧率（画面略糊，但不会卡成幻灯片）
-renderer.setPixelRatio(softwareGPU ? .5 : Math.min(devicePixelRatio, 1.75));
+renderer.setPixelRatio(softwareGPU && !qs.has("hq") ? .5 : Math.min(devicePixelRatio, 1.75));
 const px = renderer.getPixelRatio();
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -53,24 +54,9 @@ const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 20
 camera.position.set(0, 1.35, 7.8);
 scene.add(camera);
 
-const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.6, 0.3, 0.55);
-composer.addPass(bloom);
-// 输出 pass：把线性 HDR（含泛光）做 ACES 色调映射 + sRGB 编码。
-// 泛光若直接叠在已色调映射的画面上，高光会糊成白块。
-// 末尾的微抖动打乱 8 位量化，暗部的大片渐变（背景光晕）不会出现同心色带。
-composer.addPass(new ShaderPass({
-  uniforms: { tDiffuse: { value: null } },
-  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
-    void main(){ gl_FragColor = texture2D(tDiffuse, vUv);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-      float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-      gl_FragColor.rgb += (n - .5) / 255.;
-    }`,
-}));
+// 后期管线：HDR 场景 → 双层泛光 → 镜头光斑 / 光束 → ACES + 调色输出（见 post.js）
+const post = createPost(renderer, scene, camera, { lowEnd, msaa: !lowEnd && !qs.has("nomsaa") });
+const { bloom } = post;
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enabled = false;
@@ -102,8 +88,14 @@ function frameScene() {
   // gl_PointSize 不受投影矩阵缩放，小视口需同步缩小粒子，避免叠加过曝。
   const scale = Math.min(700, height * camera.zoom);
   scene.traverse(obj => {
-    if (obj.isPoints && obj.material.uniforms?.uScale) obj.material.uniforms.uScale.value = scale;
+    if (obj.material?.uniforms?.uScale) obj.material.uniforms.uScale.value = scale;
   });
+}
+// 面向镜头的拉丝四边形按画布的设备像素尺寸换算方向与长度
+const bufferSize = new THREE.Vector2();
+function syncViewport() {
+  renderer.getDrawingBufferSize(bufferSize);
+  scene.traverse(obj => { if (obj.material?.uniforms?.uViewport) obj.material.uniforms.uViewport.value.copy(bufferSize); });
 }
 const mirror = createMirror(), useMirror = !lowEnd;   // scale.y = -1 的镜像组：实体被“倒”进地面之下
 if (useMirror) scene.add(mirror.group);   // 低端档位（软件渲染 / 小屏）省掉这一倍的绘制
@@ -139,6 +131,23 @@ const gifts = createGifts(softTex, px);
 scene.add(gifts.group);
 mirror.add(gifts.group);
 
+/* ————— 入场：星芒汇聚成礼物（0 → 2.4s，见 entrance.js）————— */
+
+const entrance = createEntrance({ hero: gifts.hero, dissolve: gifts.dissolve, tier: lowEnd ? .35 : 1 });
+entrance.assembleMat.uniforms.uPx.value = px;
+scene.add(entrance.group);
+
+/* ————— 星光漩涡：地面星河 + 星芒龙卷 + 开盒喷泉（见 vortex.js）————— */
+
+const vortex = createVortex({ axis: TREE, origin: GIFT_TOP, tier: lowEnd ? .35 : 1 });
+for (const m of vortex.materials) m.uniforms.uPx.value = px;
+scene.add(vortex.group);
+
+/* ————— 终场法阵：树下的地面光环（缎带牵完后亮起）————— */
+
+const treeCircle = createMagicCircle({ size: 9.5, color: 0xff85b8 });
+treeCircle.mesh.position.set(0, .012, TREE.z); scene.add(treeCircle.mesh);
+
 /* ————— 光之精灵（螺旋飞行的彗星头）————— */
 
 // 彗星组常驻场景：组里的 PointLight 如果随 visible 切换，会在 3.7s 改变灯光数量，
@@ -146,7 +155,10 @@ mirror.add(gifts.group);
 const comet = new THREE.Group(); scene.add(comet);
 const cometCore = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTex, color: 0xfff2f7, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
 const cometHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xffb9d3, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-comet.add(cometCore, cometHalo);
+// 横向光条：变形镜头光斑 —— 彗星头是全画面最亮的一点，带出一条细长的水平拉丝
+const cometStreak = new THREE.Sprite(new THREE.SpriteMaterial({ map: streakTexture(), color: 0xffcfe8, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+cometStreak.scale.set(4.6, .34, 1);
+comet.add(cometCore, cometHalo, cometStreak);
 const cometLight = new THREE.PointLight(0xffc4dc, 0, 10);
 comet.add(cometLight);
 // 全程一条连续螺旋（解析公式，绝无断点）：起步一圈又大又平，随后逐圈收紧、
@@ -164,32 +176,51 @@ function cometPos(s, out) {
 }
 const END = cometPos(1, new THREE.Vector3()).clone();
 
-// 彗尾光带：一条始终朝向镜头的渐隐缎带，只取决于彗星当前位置（纯函数，定格截图也完整）
-const trailBand = new THREE.Mesh(trailStrip(Array.from({ length: 481 }, (_, i) => cometPos(i / 480, new THREE.Vector3()))),
-  new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-    uniforms: { uHead: { value: 0 } },
-    vertexShader: `
-      attribute float aU, aSide; attribute vec3 aTan;
-      uniform float uHead;
-      varying float vA, vSide;
-      void main(){
-        float behind = uHead - aU, life = clamp(behind / .46, 0., 1.), on = step(0., behind);
-        vec4 mv = modelViewMatrix * vec4(position, 1.);
-        vec3 sd = normalize(cross(normalize(normalMatrix * aTan), mv.xyz));   // 垂直于切线与视线
-        float depth = max(-mv.z, .1);
-        mv.xyz += sd * aSide * (.034 + .0065 * depth) * pow(1. - life, .55) * on;
-        vA = pow(1. - life, 1.2) * on; vSide = aSide;
-        gl_Position = projectionMatrix * mv;
-      }`,
-    fragmentShader: `
-      varying float vA, vSide;
-      void main(){
-        float e = 1. - abs(vSide);
-        gl_FragColor = vec4(mix(vec3(1., .45, .72), vec3(1., .93, .98), pow(e, 3.)) * 1.25, pow(e, .7) * vA);
-      }`,
-  }));
-trailBand.frustumCulled = false; trailBand.visible = false; scene.add(trailBand);
+// 彗尾光带：白热细芯 / 粉色辉光 / 宽幅柔雾三层共用一条几何，始终朝向镜头，只取决于彗星当前位置
+//（纯函数，定格截图也完整）。宽度方向 = 切线 × 视线；两者平行时叉积为零，要退回视空间竖直方向 ——
+// 否则 normalize(0) 会产出 NaN，经多重采样缓冲与泛光扩散后污染整幅画面。
+const bandGeo = trailStrip(Array.from({ length: 481 }, (_, i) => cometPos(i / 480, new THREE.Vector3())));
+const TRAIL_VERT = `
+  attribute float aU, aSide; attribute vec3 aTan;
+  uniform float uHead, uWidth;
+  varying float vA, vSide, vU, vLife;
+  void main(){
+    float behind = uHead - aU, on = step(0., behind);
+    float life = clamp(behind / min(max(uHead, .001), .62), 0., 1.);   // 尾巴朝路径起点渐隐：起点处恰好完全透明，不会露出平头
+    vec4 mv = modelViewMatrix * vec4(position, 1.);
+    vec3 c = cross(normalMatrix * aTan, mv.xyz);
+    vec3 sd = length(c) > 1e-6 ? normalize(c) : vec3(0., 1., 0.);
+    float depth = max(-mv.z, .1);
+    mv.xyz += sd * aSide * uWidth * (1. + .18 * depth) * pow(1. - life, .55) * on;
+    vA = pow(1. - life, 1.3) * on; vSide = aSide; vU = aU; vLife = life;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const TRAIL_FRAG = `
+  uniform vec3 uColor; uniform float uAlpha, uTime, uFade, uSharp;
+  varying float vA, vSide, vU, vLife;
+  void main(){
+    float e = max(1. - abs(vSide), 0.);   // 多重采样的子像素点可能落在棱上，插值略越界；pow 的底数必须非负
+    float pulse = pow(max(.5 + .5 * sin(vU * 110. - uTime * 16.), 0.), 8.);   // 沿光带流向彗头的能量脉冲
+    vec3 col = mix(uColor, vec3(1., .95, .98), (1. - vLife) * .5 + pulse * .5);
+    gl_FragColor = vec4(col, (pow(e, uSharp) + pulse * e * .6) * vA * uAlpha * uFade);
+  }`;
+const trailBandMat = (width, color, alpha, sharp) => new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+  uniforms: {
+    uHead: { value: 0 }, uWidth: { value: width }, uColor: { value: new THREE.Color(color) }, uAlpha: { value: alpha },
+    uTime: { value: 0 }, uFade: { value: 1 }, uSharp: { value: sharp },
+  },
+  vertexShader: TRAIL_VERT, fragmentShader: TRAIL_FRAG,
+});
+const trailMats = [
+  trailBandMat(.016, 0xffffff, 1, 1.2),   // 白热细芯（HDR）
+  trailBandMat(.05, 0xff5fa8, .5, 2.6),   // 粉色辉光
+  trailBandMat(.14, 0xff3d92, .13, 3.5),  // 宽幅柔雾
+];
+trailMats[0].uniforms.uColor.value.multiplyScalar(2.2);
+const trailBand = new THREE.Group();
+for (const m of trailMats) { const mesh = new THREE.Mesh(bandGeo, m); mesh.frustumCulled = false; trailBand.add(mesh); }
+trailBand.visible = false; scene.add(trailBand);
 
 /* ————— 彗尾粒子（出生时刻固定，位置是主时钟 T 的纯函数）————— */
 
@@ -227,7 +258,7 @@ const trailMat = new THREE.ShaderMaterial({
   vertexShader: `
     attribute vec3 aVel; attribute float aBirth; attribute float aSeed; attribute float aSize;
     uniform float uTime, uPx, uScale;
-    varying float vA; varying float vSeed;
+    varying float vA; varying float vSeed; varying float vPx;
     void main(){
       vSeed = aSeed;
       float age = uTime - aBirth;
@@ -236,17 +267,18 @@ const trailMat = new THREE.ShaderMaterial({
       vec3 p = position + aVel * age;
       p.y -= 0.35 * age * age;
       vec4 mv = modelViewMatrix * vec4(p, 1.);
-      gl_PointSize = vA <= 0. ? 0. : aSize * uScale * uPx / (-mv.z) * (0.5 + 0.5 * (1. - k));
+      gl_PointSize = vA <= 0. ? 0. : min(aSize * uScale * uPx / max(-mv.z, .1) * (0.5 + 0.5 * (1. - k)), 30. * uPx);
+      vPx = 1. / max(gl_PointSize, 1.);
       gl_Position = projectionMatrix * mv;
     }`,
-  fragmentShader: `
-    varying float vA; varying float vSeed;
+  // 星芒形（四道光针）而不是圆点：彗尾是碎掉的星，不是尘
+  fragmentShader: GLSL_STAR + `
+    varying float vA; varying float vSeed; varying float vPx;
     void main(){
-      vec2 p = gl_PointCoord * 2. - 1.;
-      float d = length(p);
-      float a = smoothstep(1., 0., d); a *= a * vA;
-      vec3 col = mix(vec3(1., .82, .9), vec3(1.), fract(vSeed * .618));
-      gl_FragColor = vec4(col * (0.6 + 0.8 * vA), a);
+      float a = starShape(gl_PointCoord * 2. - 1., vSeed * 6.283 + vSeed * vSeed * 19., vPx) * vA;
+      if (a < .003) discard;
+      vec3 col = mix(vec3(1., .62, .82), vec3(1., .96, .98), fract(vSeed * .618));
+      gl_FragColor = vec4(col * 1.3, a);
     }`,
 });
 const trail = new THREE.Points(trailGeo, trailMat);
@@ -263,27 +295,23 @@ mirror.group.add(ribbon.mirror);
 // 礼物占位盒（含蝴蝶结高度）：树冠最下几层的枝叶不落进去
 const giftZones = GIFT_LAYOUT.map(g => ({ x: g.x, z: g.z, half: g.size * .62, top: g.size * 1.42 }));
 const targets = treeTargets(COUNT, TREE, { avoid: giftZones });
-const tree = createTree(TREE, targets.anchors);
+const tree = createTree(TREE, targets.anchors, targets.segs);
 scene.add(tree.group);
 mirror.add(tree.group);
 
 /* ————— 星尘主池：爆散 → 聚拢 → 成树（针叶）————— */
 
-const pos = new Float32Array(targets.pos), colArr = targets.col, sizeArr = targets.size, seedArr = targets.seed;
-const disk = new Float32Array(COUNT * 3), blob = new Float32Array(COUNT * 3), delay = targets.delay;
+const pos = new Float32Array(targets.pos), colArr = targets.col, sizeArr = targets.size, seedArr = targets.seed, delay = targets.delay;
+// 爆散目标：三条旋臂的星盘（对数螺旋，越靠外越松散），另有三成散星填空
+const disk = new Float32Array(COUNT * 3);
 {
   const rng = createRng(88);
   for (let i = 0; i < COUNT; i++) {
-    const i3 = i * 3;
-    // 爆散目标：一个扁平的星尘盘
-    const da = rng() * Math.PI * 2, dr = (1.2 + rng() * 6) * (.55 + .45 * rng());
+    const i3 = i * 3, rr = Math.pow(rng(), .6), dr = 1.4 + rr * 5.6;
+    const da = rng() < .7 ? (i % 3) / 3 * Math.PI * 2 + Math.log(1 + rr * 3.2) * 2.1 + rng.gauss() * (1 - rr * .6) * .3 : rng() * Math.PI * 2;
     disk[i3] = Math.cos(da) * dr;
-    disk[i3 + 1] = 2.2 + rng() * 1.6 + rng.gauss() * .35;
+    disk[i3 + 1] = 2.3 + rng() * 1.5 * (1 - rr * .5) + rng.gauss() * .3;
     disk[i3 + 2] = Math.sin(da) * dr * .8;
-    // 聚拢目标：树轴上的光云
-    blob[i3] = rng.gauss() * 1.5;
-    blob[i3 + 1] = 3.3 + rng.gauss() * .95;
-    blob[i3 + 2] = TREE.z + rng.gauss() * 1.5;
   }
 }
 
@@ -296,7 +324,7 @@ poolGeo.setAttribute("aKind", new THREE.BufferAttribute(targets.kind, 1));
 poolGeo.setAttribute("aDir", new THREE.BufferAttribute(targets.dir, 3));
 poolGeo.setAttribute("aDelay", new THREE.BufferAttribute(delay, 1));
 poolGeo.setAttribute("aDisk", new THREE.BufferAttribute(disk, 3));
-poolGeo.setAttribute("aBlob", new THREE.BufferAttribute(blob, 3));
+poolGeo.setAttribute("aFunnel", new THREE.BufferAttribute(targets.funnel, 3));
 
 const poolMats = [
   needleMaterial({ bulbs: ribbon.light, pixelRatio: px, end: END, treeZ: TREE.z }),
@@ -323,17 +351,19 @@ scene.add(snow.points);
 const dust = createDust({ pixelRatio: px });
 scene.add(dust.points);
 frameScene();
+syncViewport();
 new ResizeObserver(frameScene).observe(frame);
 
 /* ————— 镜头编排 ————— */
 
 const CAM_KEYS = [
   // t, px, py, pz, lx, ly, lz
-  [0,    0,   1.35, 7.8,   0, 0.95, 0.5],
+  [0,    0,   1.75, 9.6,   0, 1.05, .5],   // 远远地退后看着星尘汇聚，再缓缓推近
+  [1.1,  0,   1.5,  7.9,   0, 1.0,  .5],
   [2.4,  0,   1.5,  6.9,   0, 1.05, 0.5],
   [3.7,  0,   2.4,  8.6,   0, 1.6,  0.1],
-  [5.7,  0,   3.3,  10.6,  0, 3.0,  0],
-  [7.9,  0,   4.4,  12.2,  0, 4.6,  0],
+  [5.7,  -1.9, 3.4, 10.8,  0, 3.1,  0],   // 左右各带一点弧线，漩涡的旋转才有立体感
+  [7.9,  1.7, 4.7, 13.4,  0, 4.4,  0],
   [9.7,  0,   5.1,  13.2,  0, 5.5,  0],
   [11.1, 0,   4.4,  14.6,  0, 3.3, -0.1],
   [12.7, 0,   4.6,  14.6,  0, 3.7,  -0.2],
@@ -361,7 +391,6 @@ function sampleCamera(T) {
 const editor = createEditor(document.querySelector("#editor"));
 const message = createMessage(document.querySelector("#message"));
 
-const qs = new URLSearchParams(location.search);
 let T = 0;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 if (reduceMotion) T = REPLAY_AT + 1;
@@ -398,9 +427,34 @@ const perfOn = qs.has("debug");
 
 // 一帧的场景状态：只由主时钟 T 决定。主循环和 ?debug 的 sample(t) 共用这段代码，
 // 所以自动化检查得到的数值与真实播放完全一致，也不会随帧率漂移。
+// 镜头级冲击事件：[时刻, 闪白, 缩放模糊, 光束, 镜头抖动(rad), 光源位置]。各自按 e^(-9t) 独立衰减后叠加
+const HITS = [
+  [ARRIVE, .08, .07, .2, .008, entrance.origin],
+  [PHASE.open.start + .32, .12, .05, .5, .003, GIFT_TOP],
+  [PHASE.scatter.start, .12, .1, .25, .01, END],
+  [PHASE.heart.start + .3, .08, 0, .18, 0, heart.group.position],
+];
+function driveFx(T) {
+  let flash = 0, zoom = 0, rays = 0, sx = 0, sy = 0, best = 0, where = null;
+  HITS.forEach(([t0, f, z, r, s, pos], i) => {
+    const e = T >= t0 ? Math.exp(-(T - t0) * 9) : 0;
+    flash += f * e; zoom += z * e; rays += r * e;
+    sx += shake(T, t0, s, .22, i * 2.1); sy += shake(T, t0, s, .19, i * 3.7 + 1);
+    if (r * e > best) { best = r * e; where = pos; }   // 光束跟着最强的那个光源
+  });
+  post.fx.flash = flash; post.fx.zoom = zoom; post.fx.rays = rays; post.fx.time = T;
+  if (where) post.fx.world.copy(where);
+  return { sx, sy };
+}
+let camShake = { sx: 0, sy: 0 };
+
 function updateScene(T) {
-  /* 礼物盒 */
+  /* 礼物盒与入场 */
   gifts.update(T);
+  entrance.update(T);
+  vortex.update(T);
+  treeCircle.set(T, smoothstep(PHASE.ribbon.start + .8, PHASE.ribbon.start + 2.4, T) * .38);
+  camShake = driveFx(T);
   const tOpen = phaseT(PHASE.open, T);
   // 泛光先起，礼物闪光等盒盖抬起后再达到峰值。
   flashAt(flashGift, clamp01((tOpen - .32) / .68), 3.2, GIFT_TOP, .25);
@@ -420,10 +474,12 @@ function updateScene(T) {
     cometCore.scale.set(1.05 * pulse, 1.05 * pulse, 1);
     cometHalo.scale.set(1.9 * pulse, 1.9 * pulse, 1);
     cometCore.material.rotation = T * .5;
+    cometStreak.material.opacity = op * .75;
     cometLight.intensity = 9 * op;
-    trailBand.material.uniforms.uHead.value = s;
+    const fade = 1 - smoothstep(.9, 1, tS);   // 收尾淡出，9.7s 处不硬切
+    for (const m of trailMats) { m.uniforms.uHead.value = s; m.uniforms.uTime.value = T; m.uniforms.uFade.value = fade; }
   } else {
-    cometCore.material.opacity = 0; cometHalo.material.opacity = 0;
+    cometCore.material.opacity = 0; cometHalo.material.opacity = 0; cometStreak.material.opacity = 0;
     cometLight.intensity = 0;
   }
   trail.visible = T >= PHASE.spiral.start && T < PHASE.spiral.end + 1.45;
@@ -439,12 +495,15 @@ function updateScene(T) {
     for (const m of poolMats) {
       m.uniforms.uTime.value = T; m.uniforms.uForm.value = formT;
       m.uniforms.uS2.value = s2; m.uniforms.uG2.value = g2;
+      // 星盘转角：起转快、随后减慢；漏斗转角：聚拢起匀速，成树过程中逐渐停住
+      m.uniforms.uSpin.value = T > PHASE.scatter.start ? 5 * (1 - Math.exp(-(T - PHASE.scatter.start) * .6)) : 0;
+      m.uniforms.uSwirl.value = T > PHASE.gather.start ? 4.2 * (T - PHASE.gather.start) * (1 - .6 * formT) : 0;
       m.uniforms.uRibbonLit.value = T > PHASE.ribbon.start;
       m.uniforms.uFade.value = .35 + .65 * clamp01((T - PHASE.scatter.start) / 1.2);
     }
   }
 
-  flashAt(flashBurst, clamp01(phaseT(PHASE.scatter, T) / .7), 8, END);
+  flashAt(flashBurst, clamp01(phaseT(PHASE.scatter, T) / .7), 3.6, END, .5);
 
   /* 树、缎带灯串、爱心 */
   tree.update(T);
@@ -495,6 +554,7 @@ function updateCamera(T) {
     }
     camera.position.copy(camPos);
     camera.lookAt(camLook);
+    camera.rotateX(camShake.sx); camera.rotateY(camShake.sy);   // 冲击瞬间的镜头微抖（阻尼后归零）
   }
 }
 
@@ -506,7 +566,7 @@ function renderFrame() {
 
   updateScene(T);
   updateCamera(T);
-  composer.render();
+  post.render();
 }
 
 function animate() {
@@ -520,16 +580,20 @@ function animate() {
   }
   renderFrame();
 }
-// 用实际的 HDR 管线预热各阶段首次出现的光效。光带早于彗尾粒子，
-// 丝带完成后牵引光会关闭，终章也可能通过“跳过”直接进入。
+// 先让场景里每个对象都绘制一帧：着色器编译与几何体上传全部在播放前完成，播放中不新增程序和缓冲。
+const hidden = [];
+scene.traverse(obj => { if (!obj.visible) { hidden.push(obj); obj.visible = true; } });
+post.render();
+for (const obj of hidden) obj.visible = false;
+// 再用实际的 HDR 管线按关键时刻预热各阶段的光效状态（丝带完成后牵引光会关闭，终章也可能通过“跳过”直接进入）。
 for (const warmupT of [
-  0, PHASE.open.start + .55, COMET_START, PHASE.spiral.start + .5,
+  0, ARRIVE + .2, PHASE.open.start + .55, COMET_START, PHASE.spiral.start + .5,
   PHASE.scatter.start + .25, PHASE.form.end, PHASE.ribbon.start + .3,
   PHASE.heart.start + .3, SHOW_END + .5,
 ]) {
   updateScene(warmupT);
   updateCamera(warmupT);
-  composer.render();
+  post.render();
 }
 // 等首批绘制完成再启动时钟，避免驱动的首次绘制开销进入播放阶段。
 renderer.getContext().finish();
@@ -555,7 +619,8 @@ if (softwareGPU) {
 addEventListener("resize", () => {
   frameScene();
   renderer.setSize(innerWidth, innerHeight);
-  composer.setSize(innerWidth, innerHeight);
+  post.setSize(innerWidth, innerHeight);
+  syncViewport();
 });
 
 window.__noelBooted = true; // 供加载提示脚本确认 3D 引擎已就绪
@@ -564,7 +629,7 @@ window.__debugComet = s => { // 调试探针：采样彗星轨迹
   return { x: +v.x.toFixed(2), y: +v.y.toFixed(2), z: +v.z.toFixed(2) };
 };
 if (qs.has("debug")) window.__noel = { // 仅 ?debug 时暴露，供运行中调灯光 / 泛光 / 机位
-  THREE, scene, camera, renderer, composer, bloom, controls, gifts, pool, perf,
+  THREE, scene, camera, renderer, post, bloom, controls, gifts, entrance, vortex, pool, perf,
   seek: t => { T = t; },
   get T() { return T; },
   free: v => { freeCam = !!v; },
