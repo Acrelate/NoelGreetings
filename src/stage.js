@@ -7,7 +7,7 @@ export function createBackdrop(camera) {
   const DIST = 60;   // 放在远裁剪面内的固定距离
   const mat = new THREE.ShaderMaterial({
     depthWrite: false, depthTest: false,
-    uniforms: { uAspect: { value: 1 }, uInner: { value: new THREE.Color(0x2a0c1c) }, uOuter: { value: new THREE.Color(0x000000) } },
+    uniforms: { uAspect: { value: 1 }, uInner: { value: new THREE.Color(0x2a1017) }, uOuter: { value: new THREE.Color(0x000000) } },
     vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
     fragmentShader: `
       uniform float uAspect; uniform vec3 uInner, uOuter; varying vec2 vUv;

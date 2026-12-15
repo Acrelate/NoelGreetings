@@ -55,8 +55,8 @@ function satinMaterial(color, keyDir, mirror = false) {
         float lead = uProgress < 1. ? smoothstep(.86, 1., vUv.x / uProgress) * 1.5 : 0.;   // 牵引端发亮
         float edge = smoothstep(.55, .97, abs(vUv.y * 2. - 1.));   // 两条边缘：牵完后亮起的发光镶边
         vec3 col = (uColor * (.22 + .46 * diff) * flow + uColor * .1
-                  + vec3(1., .9, .95) * (rim * .26 + spec * .32) + vec3(1., .8, .9) * lead * .4
-                  + mix(uColor, vec3(1., .92, .97), .25) * edge * uGlow * .5);
+                  + vec3(1., .92, .9) * (rim * .26 + spec * .32) + vec3(1., .86, .84) * lead * .4
+                  + mix(uColor, vec3(1., .9, .84), .3) * edge * uGlow * .5);   // 高光与发光镶边是香槟色，不是冷白
         float a = .95;
         if (uMirror > .5) a *= .1 * exp(-max(0., vY) * 2.4);   // 缎带很亮，倒影要压得很淡
         gl_FragColor = vec4(min(col, vec3(1.25)), a);          // 限幅：高光再亮也别把泛光炸开
@@ -110,7 +110,7 @@ export function createRibbon({ TREE, pixelRatio, bulbs = 84 }) {
     },
   });
   const key = new THREE.Vector3(-.35, .75, .55).normalize();   // 视空间主光方向（左上前方）
-  const satin = satinMaterial(0xff6ea4, key), satinTwin = satinMaterial(0xff6ea4, key, true);
+  const satin = satinMaterial(0xff7aa2, key), satinTwin = satinMaterial(0xff7aa2, key, true);
   const mesh = new THREE.Mesh(geo, satin);
   mesh.renderOrder = 1;   // 先画缎带并写深度：被它挡住的针叶正确剔除，前方的针叶再叠上去
   group.add(mesh);

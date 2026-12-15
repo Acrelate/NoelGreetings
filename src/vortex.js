@@ -1,6 +1,6 @@
-// 星光漩涡（2.4 → 9.7s）：开盒后地面铺开一座旋转的星河，盒口长出一道星芒龙卷 —— 成千上万颗星沿旋臂
-// 绕树轴盘旋上升，越靠近爆散转得越快、收得越紧，9.7s 向外炸开。另有开盒瞬间喷出的星芒喷泉。
-// 所有位置都是主时钟 T 的解析函数（在顶点着色器里求值），定格 / 跳过 / 重播完全一致。
+// 星光漩涡（2.4 → 9.7s）：开盒后地面铺开一座旋转的星河，盒口长出一道缓缓盘升的星轨 —— 成千上万颗星沿旋臂
+// 绕树轴螺旋上升，越靠近收尾转得越快、收得越紧，9.7s 像一发烟花那样绽开：星火向外飞出、被重力拽着下坠、闪烁着熄灭。
+// 另有开盒瞬间喷出的星芒喷泉。所有位置都是主时钟 T 的解析函数（在顶点着色器里求值），定格 / 跳过 / 重播完全一致。
 
 import * as THREE from "three";
 import {
@@ -33,49 +33,58 @@ const mat = (vertexShader, uniforms, extra = {}) => new THREE.ShaderMaterial({
   vertexShader: DECL + GLSL_BILLBOARD + vertexShader, fragmentShader: QUAD_FRAG, ...extra,
 });
 
-// 粉 / 白 / 金三色星芒
-function starColors(rng, n, gold = .15) {
+// 粉 / 暖白 / 金三色星芒
+function starColors(rng, n, gold = .3) {
   const color = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     const roll = rng();
-    color.set(roll < gold ? [1, .74, .42] : roll < gold + .35 ? [1, .95, .97] : [1, .62, .82], i * 3);
+    color.set(roll < gold ? [1, .78, .46] : roll < gold + .35 ? [1, .95, .9] : [1, .64, .74], i * 3);
   }
   return color;
 }
 
-/* ————— 星芒龙卷 ————— */
+/* ————— 星轨螺旋 ————— */
 
 // 绕树轴盘旋上升的漏斗：包络与彗星螺旋一致（见 main.js 的 cometPos），彗星是它的“带头星”
+const T_B = (PHASE.scatter.start - PHASE.spiral.start).toFixed(2);   // 绽放时刻（相对螺旋起点）
 const TORNADO_VERT = `
-  uniform float uGrow, uRush, uBurst, uA0, uTurns; uniform vec3 uAxis;
+  uniform float uGrow, uRush, uA0, uTurns; uniform vec3 uAxis;
   // aSeed：x 螺旋序号（臂内带角向散布）/ y 径向系数（0 贴轴 → 1 贴包络）/ z 高度相位 / w 尺寸
   // 六条多头螺旋与彗星同形（同一条螺旋的形状，只是相差 60° 的相位），整体随时间旋转，星沿螺旋向上流动
   vec3 at(float t) {
-    float u = fract(aSeed.z + t * .065 * (1. + uRush * 3.));    // 向上流动；收束时加速
+    float tt = min(t, ${T_B}), age = max(t - ${T_B}, 0.);            // 绽放后螺旋定格，星火各自飞出
+    float u = fract(aSeed.z + tt * .05 * (1. + uRush * 3.));
     float y = 1.15 + 6.8 * smoothstep(.1, .95, u);
     float env = mix(4.3, .8, smoothstep(.16, .7, u));
     float e = u < .5 ? 4. * u * u * u : 1. - pow(max(-2. * u + 2., 0.), 3.) / 2.;
-    float ang = uA0 + e * uTurns * 6.2831853 + aSeed.x + t * (.9 + uRush * 3.4);
-    float r = env * (.72 + .38 * aSeed.y);                       // 星贴着螺旋线，层与层之间留出空隙
-    r = mix(r, .25, uRush * .55);                               // 收束：向轴心收拢
-    r *= 1. + uBurst * 9.;                                       // 爆散：向外炸开
-    y += uBurst * (aSeed.y - .5) * 7.;
+    float ang = uA0 + e * uTurns * 6.2831853 + aSeed.x + tt * (.5 + uRush * 3.4);
+    float r = env * (.62 + .34 * aSeed.y);                          // 星贴着螺旋线，层与层之间留出空隙
+    r = mix(r, .25, uRush * .55);                                  // 收束：向轴心收拢
     vec3 p = vec3(cos(ang) * r, y, uAxis.z + sin(ang) * r * .82);
-    p.y = mix(1.15, p.y, uGrow);                                 // 从盒口长出来
+    p.y = mix(1.15, p.y, uGrow);                                   // 从盒口长出来
+    if (age > 0.) {
+      // 绽放：像一发烟花 —— 星火向外飞出、被空气拖慢、被重力拽着下坠（闭式解，同 fireworks.js）
+      vec3 away = normalize(vec3(cos(ang + aSeed.y * 2.), (aSeed.y - .5) * 1.5, sin(ang + aSeed.y * 2.) * .82));   // out 是 GLSL 保留字
+      float k = 2.6, s = (1. - exp(-k * age)) / k, v = 4. + fract(aSeed.x * 3.7) * 3.2;
+      p += away * v * s;
+      p.y -= 2.2 / k * max(age - s, 0.);
+    }
     return p;
   }
   void main(){
     vColor = aColor; vSeed = aSeed.x;
-    float t = uTime - ${PHASE.spiral.start.toFixed(2)};
+    float t = uTime - ${PHASE.spiral.start.toFixed(2)}, tt = min(t, ${T_B}), age = max(t - ${T_B}, 0.);
     vec4 mv = modelViewMatrix * vec4(at(t), 1.);
     vec4 ch = projectionMatrix * mv, ct = projectionMatrix * modelViewMatrix * vec4(at(t - .13), 1.);   // 长曝光星轨
     vUv = vec2(0.); vStretch = 0.; vA = 0.; vPx = 1.;
     if (ch.w <= .001 || ct.w <= .001) { gl_Position = vec4(2., 2., 2., 1.); return; }
     float size = min(aSeed.w * uScale * uPx / max(-mv.z, .1) * (1. + uRush * .4), 40. * uPx);
-    float u = fract(aSeed.z + t * .065 * (1. + uRush * 3.));
+    float u = fract(aSeed.z + tt * .05 * (1. + uRush * 3.));
     float edge = smoothstep(0., .08, u) * (1. - smoothstep(.86, 1., u));   // 循环的首尾淡入淡出
     float tw = .5 + .5 * sin(uTime * (7. + aSeed.y * 9.) + aSeed.x * 13.);
-    vA = uPower * edge * (.3 + .7 * tw) * mix(.4, 1., aSeed.y);             // 贴轴的内圈更暗，有纵深
+    // 绽放后改成烟花式的爆闪：星火熄灭前忽明忽暗
+    tw = mix(tw, .35 + .65 * step(.35, fract(uTime * 9. + aSeed.x * 40.)), smoothstep(0., .3, age));
+    vA = uPower * edge * (.28 + .62 * tw) * mix(.4, 1., aSeed.y);       // 贴轴的内圈更暗，有纵深
     vPx = 1. / size;
     gl_Position = stretchQuad(ch, ct, aCorner, size * .42, 1.15, uViewport);
   }`;
@@ -98,7 +107,7 @@ const GALAXY_VERT = `
     float size = aSeed.z * uScale * uPx / max(-mv.z, .1);
     float wave = .5 + .5 * sin(ang * 2. - t * 1.4);             // 沿臂行进的密度波
     float tw = .6 + .4 * sin(uTime * (3. + fract(aSeed.z * 3.7) * 5.) + aSeed.x * 9.);
-    vC = mix(vec3(1., .6, .82), vec3(1., .95, .97), step(.72, fract(aSeed.z * 5.3)));
+    vC = mix(vec3(1., .64, .74), vec3(1., .95, .9), step(.72, fract(aSeed.z * 5.3)));
     vA = uPower * (.25 + .75 * wave) * tw;
     vPx = 1. / max(size, 1.); vSeed = aSeed.x;
     gl_PointSize = min(size, 26. * uPx);
@@ -137,10 +146,10 @@ const FOUNTAIN_VERT = `
 
 // tier：粒量档位（1 全量 / 低端约 .35）
 export function createVortex({ axis, origin, tier = 1 }) {
-  const group = new THREE.Group(), axisV = new THREE.Vector3(axis.x, 0, axis.z);
+  const group = new THREE.Group(), axisV = new THREE.Vector3(axis.x ?? 0, 0, axis.z);
   const rng = createRng(912);
 
-  /* 星芒龙卷：80% 的星贴着六条螺旋，其余散开填空 */
+  /* 星轨螺旋：80% 的星贴着六条螺旋，其余散开填空 */
   const N = Math.round(3200 * tier), seed = new Float32Array(N * 4);
   for (let i = 0; i < N; i++) {
     const arm = rng() < .8 ? Math.floor(rng() * 6) / 6 * TAU + rng.gauss() * .3 : rng() * TAU;
@@ -148,7 +157,7 @@ export function createVortex({ axis, origin, tier = 1 }) {
     seed.set([arm, rng(), rng(), big ? rng.range(.15, .22) : rng.range(.045, .1)], i * 4);
   }
   const tornadoMat = mat(TORNADO_VERT, {
-    uGrow: { value: 0 }, uRush: { value: 0 }, uBurst: { value: 0 }, uAxis: { value: axisV },
+    uGrow: { value: 0 }, uRush: { value: 0 }, uAxis: { value: axisV },
     uA0: { value: Math.PI * 1.5 }, uTurns: { value: 3.1 },   // 与 main.js 的 SPIRAL 保持一致
   });
   const tornado = new THREE.Mesh(quadGeometry(N, { position: [3, new Float32Array(N * 3)], aColor: [3, starColors(rng, N)], aSeed: [4, seed] }), tornadoMat);
@@ -187,13 +196,13 @@ export function createVortex({ axis, origin, tier = 1 }) {
 
   function update(T) {
     const tS = clamp01((T - PHASE.spiral.start) / (PHASE.spiral.end - PHASE.spiral.start));
-    tornado.visible = T >= PHASE.spiral.start && T < PHASE.scatter.start + .3;
+    tornado.visible = T >= PHASE.spiral.start && T < PHASE.scatter.start + 1.45;
     if (tornado.visible) {
       tornadoMat.uniforms.uTime.value = T;
       tornadoMat.uniforms.uGrow.value = easeOutCubic(clamp01((T - PHASE.spiral.start) / .85));
       tornadoMat.uniforms.uRush.value = smoothstep(8.8, PHASE.scatter.start, T);
-      tornadoMat.uniforms.uBurst.value = T > PHASE.scatter.start ? (T - PHASE.scatter.start) / .25 : 0;
-      tornadoMat.uniforms.uPower.value = smoothstep(PHASE.spiral.start, PHASE.spiral.start + .5, T) * (1 - smoothstep(PHASE.scatter.start, PHASE.scatter.start + .22, T)) * (1 + tornadoMat.uniforms.uRush.value * .15);
+      // 绽放后星火飞散、闪烁，一秒半内熄灭
+      tornadoMat.uniforms.uPower.value = smoothstep(PHASE.spiral.start, PHASE.spiral.start + .5, T) * (1 - smoothstep(PHASE.scatter.start + .5, PHASE.scatter.start + 1.4, T)) * (1 + tornadoMat.uniforms.uRush.value * .15);
     }
     galaxy.visible = T >= 2.55 && T < 9.85;
     if (galaxy.visible) {

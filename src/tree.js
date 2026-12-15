@@ -144,13 +144,13 @@ export function needleMaterial({ bulbs, pixelRatio, mirror = false, end, treeZ =
       uTime: { value: 0 }, uPx: { value: pixelRatio }, uScale: { value: 700 }, uFade: { value: 1 },
       uForm: { value: 0 }, uS2: { value: 0 }, uG2: { value: 0 }, uSpin: { value: 0 }, uSwirl: { value: 0 },
       uEnd: { value: end }, uTreeZ: { value: treeZ }, uRibbonLit: { value: false },
-      uMirror: { value: mirror ? 1 : 0 }, uBulb: { value: bulbs },
+      uMirror: { value: mirror ? 1 : 0 }, uBulb: { value: bulbs }, uBurstGlow: { value: 0 },
     },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
       attribute vec3 aColor; attribute float aSize; attribute float aSeed; attribute float aDelay;
       attribute vec3 aDir; attribute float aKind; attribute vec3 aDisk, aFunnel;
-      uniform float uTime, uPx, uScale, uFade, uForm, uS2, uG2, uSpin, uSwirl, uTreeZ, uMirror;
+      uniform float uTime, uPx, uScale, uFade, uForm, uS2, uG2, uSpin, uSwirl, uTreeZ, uMirror, uBurstGlow;
       uniform vec3 uEnd;
       uniform bool uRibbonLit;
       uniform vec4 uBulb[NB];
@@ -165,6 +165,7 @@ export function needleMaterial({ bulbs, pixelRatio, mirror = false, end, treeZ =
           // 爆散：旋臂星盘，绕树轴差速旋转（外圈慢）
           float da = uSpin * (1.25 - .1 * length(aDisk.xz)), dca = cos(da), dsa = sin(da);
           p = mix(uEnd, vec3(aDisk.x * dca - aDisk.z * dsa, aDisk.y, aDisk.x * dsa + aDisk.z * dca), uS2);
+          p += aDir * (1.2 + fract(aSeed * 3.3) * 2.6) * uS2 * (1. - uS2) * 4.;   // 像烟花：先鼓成一团，再摊成星盘（否则是一根横杠）
           if (uG2 > 0.) {
             // 聚拢：星盘收成绕树轴的树形漏斗，越聚转得越快
             float fa = aFunnel.z + uSwirl;
@@ -194,8 +195,8 @@ export function needleMaterial({ bulbs, pixelRatio, mirror = false, end, treeZ =
             tint += mix(vec3(1., .84, .74), vec3(1., .6, .82), step(.5, fract(float(i) * .618))) * (uBulb[i].w / (1. + dot(d, d) * 70.));
           }
         }
-        // 星尘形态：银白 / 浅粉两色的柔圆亮点
-        vec3 dustC = mix(vec3(1., .94, .97), vec3(1., .66, .82), step(.55, fract(aSeed * .37))) * (.5 + .6 * (tw + pulse * 1.3)) * uFade;
+        // 星尘形态：暖白 / 浅粉两色的柔圆亮点；绽放的一瞬间（uBurstGlow）整体泛一下金色
+        vec3 dustC = (mix(vec3(1., .95, .93), vec3(1., .66, .74), step(.55, fract(aSeed * .37))) * (.5 + .6 * (tw + pulse * 1.3)) + vec3(1., .84, .58) * uBurstGlow * 1.2) * uFade;
         float dustA = (tw + pulse * 1.3) * uFade * .5, dustS = aSize * .7 + .015;   // 星尘别叠成死白：密度靠结构，不靠亮度
         // 树形态：按种类分形
         vec3 c = aColor; float a, sz;

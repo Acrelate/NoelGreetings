@@ -82,7 +82,7 @@ const OUTPUT = `
     float l = dot(s, vec3(.2126, .7152, .0722));
     s = mix(vec3(l), s, uSat);                                   // 饱和度：把被 ACES 冲淡的高光拉回粉色
     s = (s - .5) * uContrast + .5;                               // 对比度
-    s *= mix(vec3(1., .93, 1.06), vec3(1.04, 1., .98), smoothstep(.15, .85, l));   // 分离色调：暗部偏紫、亮部偏暖
+    s *= mix(vec3(1.02, .975, .985), vec3(1.06, 1.005, .925), smoothstep(.1, .85, l));   // 分离色调：暗部是沉下来的暖玫瑰，亮部偏奶油金 —— 烛光下的暖调
     float v = smoothstep(1.05, .3, length(c * vec2(1., .8)));
     s *= 1. - uVignette * (1. - v);
     s += (hash(uv * uRes + fract(uTime * 7.) * 311.) - .5) * uGrain * (1. - .7 * l);   // 颗粒：亮部少、暗部多
@@ -90,7 +90,8 @@ const OUTPUT = `
     gl_FragColor = vec4(s, 1.);
   }`;
 
-const GRADING = { sat: 1.22, contrast: 1.07, vignette: .38, ca: .012, grain: .035 };
+// 调色偏柔：饱和与对比都只提一点，暗角略深（把视线拢在主体上），色差很轻 —— 浪漫的夜，不是霓虹的夜
+const GRADING = { sat: 1.13, contrast: 1.02, vignette: .46, ca: .006, grain: .026 };
 
 export function createPost(renderer, scene, camera, { lowEnd = false, msaa = !lowEnd } = {}) {
   const quad = new FullScreenQuad(null);
@@ -98,9 +99,9 @@ export function createPost(renderer, scene, camera, { lowEnd = false, msaa = !lo
   const sceneRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: msaa ? 4 : 0 });
   // 运行时开关（调试 / 分档用）
   const opt = { dream: !lowEnd, fx: !lowEnd };
-  // 紧凑泛光：星点周围的硬辉光；宽域泛光：铺满画面的柔光晕（低端档位省掉）
-  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .6, .35, .9);
-  const dream = new UnrealBloomPass(new THREE.Vector2(1, 1), .16, 1, .8);
+  // 紧凑泛光：星点周围的柔和辉光（半径大一些，光更“化得开”）；宽域泛光：铺满画面的柔光晕（低端档位省掉）
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .6, .55, .85);
+  const dream = new UnrealBloomPass(new THREE.Vector2(1, 1), .2, 1, .7);
   dream.renderToScreen = false;
   bloom.renderToScreen = false;
 
@@ -116,7 +117,7 @@ export function createPost(renderer, scene, camera, { lowEnd = false, msaa = !lo
     tScene: { value: sceneRT.texture }, tStreak: { value: null }, tRays: { value: null }, uRes: { value: new THREE.Vector2(1, 1) },
     uStreak: { value: 0 }, uRays: { value: 0 }, uFlash: { value: 0 }, uZoom: { value: 0 }, uTime: { value: 0 },
     uCA: { value: lowEnd ? 0 : GRADING.ca }, uGrain: { value: GRADING.grain }, uSat: { value: GRADING.sat }, uContrast: { value: GRADING.contrast }, uVignette: { value: GRADING.vignette },
-    uFlashColor: { value: new THREE.Color(1, .6, .82) }, uRayTint: { value: new THREE.Color(1, .78, .95) }, uStreakTint: { value: new THREE.Color(.92, .72, 1.08) },
+    uFlashColor: { value: new THREE.Color(1, .72, .78) }, uRayTint: { value: new THREE.Color(1, .86, .76) }, uStreakTint: { value: new THREE.Color(1, .86, .76) },
   });
 
   // 每帧由 updateScene 写入；render() 把它们搬进 uniform

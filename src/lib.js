@@ -14,15 +14,6 @@ export const easeOutQuint = t => 1 - Math.pow(1 - t, 5);
 export const easeOutBack = t => { const c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 export const smoothstep = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
-// 时长 dur 的阻尼抖动（t0 起振，约 3.5·dur 后平滑归零）：由主时钟决定，定格 / 重播一致
-export function shake(T, t0, amp, dur, seed = 0) {
-  const t = T - t0;
-  if (t <= 0 || t > dur * 3.5) return 0;
-  // 40ms 起振：冲击瞬间在听感上是“立刻”，但镜头朝向在时间线上仍然连续（没有阶跃）
-  return amp * Math.exp(-t / dur) * Math.sin(t * 71.3 + seed) * Math.sin(t * 23.7 + seed * 1.7)
-    * smoothstep(0., .04, t) * (1 - smoothstep(dur * 2.5, dur * 3.5, t));
-}
-
 // 可复现随机（mulberry32）：每次刷新得到同一棵树，既方便调参，也让低端机的减量采样保持同形
 export function createRng(seed) {
   let a = seed >>> 0;

@@ -4,7 +4,7 @@
 //   node tests/run-tests.mjs
 //
 // 覆盖：
-//   1. 页面无脚本错误，3D 引擎成功启动；全时间线 HDR 缓冲没有 NaN / Inf（着色器回归）
+//   1. 页面无脚本错误，3D 引擎成功启动；全时间线 HDR 缓冲没有 NaN / Inf（着色器回归）；镜头没有被提前解锁
 //   2. 开盖 / 落盖时间线边界（2.4 / 3.7 / 10.3 / 12.5s）逐帧连续，无阶跃
 //   3. 2.2–13.0s 全程扫描，确认没有隐藏的阶跃
 //   4. 盒盖无 easeOutBack 过冲；合盖时姿态与灯光回到原位
@@ -12,7 +12,7 @@
 //   6. ?t=2.4&pause 的定格画面与运行到 2.4s 的状态一致
 //   7. 跳过 / 重播按钮、prefers-reduced-motion 行为
 //   8. 手机、平板横竖屏和桌面的祝福布局
-//   9. 关键帧截图（入场 / 开盒 / 螺旋 / 爆散 / 星盘 / 成树 / 终场）+ 每帧耗时统计（写入 tests/artifacts）
+//   9. 关键帧截图（入场 / 开盒 / 螺旋 / 绽放 / 星盘 / 成树 / 终场 / 烟花 / 祝福）+ 每帧耗时统计（写入 tests/artifacts）
 
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
@@ -30,7 +30,7 @@ const SHOTS_ONLY = process.env.NOEL_SHOTS_ONLY === "1";
 const SHOTS = [
   [0.7, "entrance-0.70"], [1.05, "entrance-1.05"], [2.35, "open-2.35"], [2.45, "open-2.45"], [2.8, "open-2.80"],
   [3.3, "open-3.30"], [7.2, "spiral-7.20"], [9.85, "scatter-9.85"], [10.29, "close-10.29"], [10.4, "close-10.40"], [10.6, "disc-10.60"],
-  [12.49, "close-12.49"], [12.6, "close-12.60"], [13.8, "form-13.80"], [19.7, "final-19.70"],
+  [12.49, "close-12.49"], [12.6, "close-12.60"], [13.8, "form-13.80"], [19.7, "final-19.70"], [21.3, "fireworks-21.30"], [26.9, "greeting-26.90"],
 ];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -275,6 +275,9 @@ async function main() {
     await waitBoot(cdp);
     await sleep(1200); // 等贴图与首帧 shader 编译
     check("页面启动，无脚本错误", cdp.errors.length === 0, cdp.errors.join(" | "));
+    // 预热或其他启动期代码一旦把时间线推过解锁时刻，编排机位就会在开播前被轨道相机接管，整段镜头失效
+    const locked = await evaluate(cdp, "window.__noel.locked");
+    check("启动后镜头编排仍在掌控中（未被提前解锁）", locked === true, locked === undefined ? "该版本没有 locked 探针" : "");
 
     if (SHOTS_ONLY) {
       console.log("\n[shots] 仅截图模式（用于改动前后画面对比）");
@@ -539,7 +542,7 @@ async function main() {
       await writeFile(resolve(ARTIFACTS, "mobile-final-19.70.png"), Buffer.from(data, "base64"));
     }
     await cdp.send("Emulation.clearDeviceMetricsOverride");
-    check("截图输出完成", SHOTS.length === 15, `${SHOTS.length} 张桌面 + 2 张手机 + 1 张平板`);
+    check("截图输出完成", SHOTS.length === 17, `${SHOTS.length} 张桌面 + 2 张手机 + 1 张平板`);
 
     /* ————— 10. 性能 ————— */
     console.log(`\n[10] 帧耗时（真实播放，${HEADFUL ? "headful GPU" : "headless SwiftShader"}）`);

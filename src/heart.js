@@ -115,7 +115,7 @@ export function createHeart({ count = 3200, pixelRatio = 1, softTex = null }) {
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xff8fbc, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
   glow.scale.set(2.4, 2.4, 1); group.add(glow);
   // 背后的光芒：爱心成型后亮起，随心跳涌动
-  const rays = new THREE.Sprite(new THREE.SpriteMaterial({ map: raysTexture(), color: 0xff9cc6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const rays = new THREE.Sprite(new THREE.SpriteMaterial({ map: raysTexture(), color: 0xffb6c8, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
   rays.scale.set(5.6, 5.6, 1); rays.position.z = -.25; group.add(rays);
   // 环绕的小星：倾斜环带上绕爱心公转
   const ON = 150, oSeed = new Float32Array(ON * 3), oPos = new Float32Array(ON * 3), oRng = createRng(515);

@@ -2,15 +2,17 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createPost } from "./post.js";
 import {
-  clamp01, phaseT, easeOutCubic, easeInOutCubic, easeInOutSine, smoothstep,
-  createRng, glowTexture, flareTexture, studioEnv, trailStrip, streakTexture, shake, GLSL_STAR,
+  clamp01, phaseT, easeOutCubic, easeOutQuint, easeInOutCubic, easeInOutSine, smoothstep,
+  createRng, glowTexture, flareTexture, studioEnv, trailStrip, streakTexture, GLSL_STAR,
 } from "./lib.js";
 import { PHASE, SHOW_END, UNLOCK_AT, REPLAY_AT } from "./timeline.js";
 import { createEditor, createMessage } from "./ui.js";
 import { createMusic } from "./music.js";
 import { createGifts, GIFT_LAYOUT } from "./gift.js";
-import { createEntrance, createMagicCircle, ARRIVE } from "./entrance.js";
+import { createEntrance, ARRIVE } from "./entrance.js";
 import { createVortex } from "./vortex.js";
+import { createAmbience } from "./ambience.js";
+import { createFireworks } from "./fireworks.js";
 import { treeTargets, needleMaterial, createTree } from "./tree.js";
 import { createRibbon } from "./ribbon.js";
 import { createHeart } from "./heart.js";
@@ -77,6 +79,8 @@ scene.add(new THREE.HemisphereLight(0x5a2a44, 0x0a0408, .3));
 
 const backdrop = createBackdrop(camera);
 const frame = document.querySelector(".scene-frame");
+const frameSize = new THREE.Vector2();
+let layoutKey = 0;   // 取景框每变一次加一：按版面定位的烟花据此重新定位
 function frameScene() {
   // 布局为主体留出左侧或上方的取景区域，雪花和背景仍覆盖整个视口。
   // 只调整投影，旋转屏幕时保留用户已操作的轨道相机姿态。
@@ -84,6 +88,7 @@ function frameScene() {
   if (!width || !height) return;
   camera.zoom = Math.min(1, width / height / .85);
   camera.setViewOffset(width, height, 0, 0, innerWidth, innerHeight);
+  frameSize.set(width, height); layoutKey++;
   backdrop.resize(innerWidth / innerHeight);
   // gl_PointSize 不受投影矩阵缩放，小视口需同步缩小粒子，避免叠加过曝。
   const scale = Math.min(700, height * camera.zoom);
@@ -143,20 +148,20 @@ const vortex = createVortex({ axis: TREE, origin: GIFT_TOP, tier: lowEnd ? .35 :
 for (const m of vortex.materials) m.uniforms.uPx.value = px;
 scene.add(vortex.group);
 
-/* ————— 终场法阵：树下的地面光环（缎带牵完后亮起）————— */
+/* ————— 终场氛围：树下的烛光、暖光与上浮的光点（见 ambience.js）————— */
 
-const treeCircle = createMagicCircle({ size: 9.5, color: 0xff85b8 });
-treeCircle.mesh.position.set(0, .012, TREE.z); scene.add(treeCircle.mesh);
+const ambience = createAmbience({ axis: TREE, tier: lowEnd ? .45 : 1, pixelRatio: px, softTex });
+scene.add(ambience.group);
 
 /* ————— 光之精灵（螺旋飞行的彗星头）————— */
 
 // 彗星组常驻场景：组里的 PointLight 如果随 visible 切换，会在 3.7s 改变灯光数量，
 // 迫使所有受光材质重新编译 shader（实测约 1.3s 的卡顿）。常驻 + intensity 0 即可避免。
 const comet = new THREE.Group(); scene.add(comet);
-const cometCore = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTex, color: 0xfff2f7, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-const cometHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xffb9d3, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-// 横向光条：变形镜头光斑 —— 彗星头是全画面最亮的一点，带出一条细长的水平拉丝
-const cometStreak = new THREE.Sprite(new THREE.SpriteMaterial({ map: streakTexture(), color: 0xffcfe8, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+const cometCore = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTex, color: 0xfff4ea, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+const cometHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xffbccb, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+// 横向光条：变形镜头光斑 —— 彗星头是全画面最亮的一点，带出一条细长的水平拉丝（淡淡的，别太“科幻”）
+const cometStreak = new THREE.Sprite(new THREE.SpriteMaterial({ map: streakTexture(), color: 0xffd8c6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
 cometStreak.scale.set(4.6, .34, 1);
 comet.add(cometCore, cometHalo, cometStreak);
 const cometLight = new THREE.PointLight(0xffc4dc, 0, 10);
@@ -213,11 +218,11 @@ const trailBandMat = (width, color, alpha, sharp) => new THREE.ShaderMaterial({
   vertexShader: TRAIL_VERT, fragmentShader: TRAIL_FRAG,
 });
 const trailMats = [
-  trailBandMat(.016, 0xffffff, 1, 1.2),   // 白热细芯（HDR）
-  trailBandMat(.05, 0xff5fa8, .5, 2.6),   // 粉色辉光
-  trailBandMat(.14, 0xff3d92, .13, 3.5),  // 宽幅柔雾
+  trailBandMat(.016, 0xfff6ea, 1, 1.2),   // 暖白细芯（HDR）
+  trailBandMat(.05, 0xff96b8, .45, 2.6),  // 玫瑰辉光
+  trailBandMat(.14, 0xff6f9c, .1, 3.5),   // 宽幅柔雾
 ];
-trailMats[0].uniforms.uColor.value.multiplyScalar(2.2);
+trailMats[0].uniforms.uColor.value.multiplyScalar(1.9);
 const trailBand = new THREE.Group();
 for (const m of trailMats) { const mesh = new THREE.Mesh(bandGeo, m); mesh.frustumCulled = false; trailBand.add(mesh); }
 trailBand.visible = false; scene.add(trailBand);
@@ -277,7 +282,7 @@ const trailMat = new THREE.ShaderMaterial({
     void main(){
       float a = starShape(gl_PointCoord * 2. - 1., vSeed * 6.283 + vSeed * vSeed * 19., vPx) * vA;
       if (a < .003) discard;
-      vec3 col = mix(vec3(1., .62, .82), vec3(1., .96, .98), fract(vSeed * .618));
+      vec3 col = mix(vec3(1., .66, .76), vec3(1., .96, .92), fract(vSeed * .618));   // 玫瑰与暖白
       gl_FragColor = vec4(col * 1.3, a);
     }`,
 });
@@ -386,6 +391,42 @@ function sampleCamera(T) {
   );
 }
 
+/* ————— 烟花（见 fireworks.js）————— */
+
+// 锚点 → 树后某一景深处的世界坐标。锚点要么是取景框内的坐标（u / v，0..1，左上为原点），要么是一个世界坐标
+//（先投到屏幕上，再沿这条视线推到树后）。用的都是编排镜头在该时刻的位姿，与观众解锁后的轨道相机无关，
+// 所以烟花始终开在设计好的那片天空里。
+// 取景框不一定占满窗口（手机上只占上半或左半）：frameScene 用 setViewOffset(取景框, 0, 0, 窗口) 让投影覆盖整个窗口，
+// 所以取景框坐标要按「取景框尺寸 / 窗口尺寸」换算成 NDC，不能直接乘 2 减 1
+const scratchCam = new THREE.PerspectiveCamera();
+const placeV = new THREE.Vector3(), placeD = new THREE.Vector3(), placeF = new THREE.Vector3();
+function frameToWorld(anchor, depth, T, out, basis) {
+  sampleCamera(T);
+  scratchCam.position.copy(camPos); scratchCam.up.set(0, 1, 0); scratchCam.lookAt(camLook); scratchCam.updateMatrixWorld(true);
+  scratchCam.projectionMatrix.copy(camera.projectionMatrix);
+  scratchCam.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+  if (anchor.world) placeV.copy(anchor.world).project(scratchCam);
+  else placeV.set(anchor.u * frameSize.x / innerWidth * 2 - 1, 1 - anchor.v * frameSize.y / innerHeight * 2, .5);
+  placeV.z = .5;
+  placeV.unproject(scratchCam);
+  placeD.subVectors(placeV, camPos).normalize();
+  placeF.set(0, 0, -1).applyQuaternion(scratchCam.quaternion);
+  out.copy(camPos).addScaledVector(placeD, depth / Math.max(placeD.dot(placeF), .2));
+  if (basis) {   // 绽放平面的基向量：正对当时的镜头（爱心才能摆正）
+    basis.right.set(1, 0, 0).applyQuaternion(scratchCam.quaternion);
+    basis.up.set(0, 1, 0).applyQuaternion(scratchCam.quaternion);
+    basis.fwd.copy(placeF);
+  }
+  return out;
+}
+const fireworks = createFireworks({
+  tier: lowEnd ? .4 : 1, pixelRatio: px, softTex, place: frameToWorld,
+  refs: { heart: new THREE.Vector3(0, HEART_Y + .2, TREE.z), crown: new THREE.Vector3(0, TREE.y0 + TREE.h * .62, TREE.z) },
+  layout: () => ({ aspect: frameSize.x / Math.max(frameSize.y, 1), key: layoutKey }),
+});
+scene.add(fireworks.group);
+syncViewport();   // 烟花在场景其余部分之后才建：面向镜头的星火四边形要知道画布的像素尺寸
+
 /* ————— UI 与主循环 ————— */
 
 const editor = createEditor(document.querySelector("#editor"));
@@ -427,37 +468,36 @@ const perfOn = qs.has("debug");
 
 // 一帧的场景状态：只由主时钟 T 决定。主循环和 ?debug 的 sample(t) 共用这段代码，
 // 所以自动化检查得到的数值与真实播放完全一致，也不会随帧率漂移。
-// 镜头级冲击事件：[时刻, 闪白, 缩放模糊, 光束, 镜头抖动(rad), 光源位置]。各自按 e^(-9t) 独立衰减后叠加
+// 镜头级的高光时刻：[时刻, 闪光, 缩放模糊, 光束, 光源位置]。各自按 e^(-9t) 独立衰减后叠加。
+// 强度都压得很轻 —— 这是圣诞祝福，不是打斗场面：只留一点“亮了一下”的呼吸感，不做镜头抖动
 const HITS = [
-  [ARRIVE, .08, .07, .2, .008, entrance.origin],
-  [PHASE.open.start + .32, .12, .05, .5, .003, GIFT_TOP],
-  [PHASE.scatter.start, .12, .1, .25, .01, END],
-  [PHASE.heart.start + .3, .08, 0, .18, 0, heart.group.position],
+  [ARRIVE, .045, .025, .16, entrance.origin],
+  [PHASE.open.start + .32, .07, .015, .4, GIFT_TOP],
+  [PHASE.scatter.start, .06, .035, .16, END],
+  [PHASE.heart.start + .3, .045, 0, .15, heart.group.position],
 ];
 function driveFx(T) {
-  let flash = 0, zoom = 0, rays = 0, sx = 0, sy = 0, best = 0, where = null;
-  HITS.forEach(([t0, f, z, r, s, pos], i) => {
+  let flash = 0, zoom = 0, rays = 0, best = 0, where = null;
+  for (const [t0, f, z, r, pos] of HITS) {
     const e = T >= t0 ? Math.exp(-(T - t0) * 9) : 0;
     flash += f * e; zoom += z * e; rays += r * e;
-    sx += shake(T, t0, s, .22, i * 2.1); sy += shake(T, t0, s, .19, i * 3.7 + 1);
     if (r * e > best) { best = r * e; where = pos; }   // 光束跟着最强的那个光源
-  });
+  }
   post.fx.flash = flash; post.fx.zoom = zoom; post.fx.rays = rays; post.fx.time = T;
   if (where) post.fx.world.copy(where);
-  return { sx, sy };
 }
-let camShake = { sx: 0, sy: 0 };
 
 function updateScene(T) {
   /* 礼物盒与入场 */
   gifts.update(T);
   entrance.update(T);
   vortex.update(T);
-  treeCircle.set(T, smoothstep(PHASE.ribbon.start + .8, PHASE.ribbon.start + 2.4, T) * .38);
-  camShake = driveFx(T);
+  ambience.update(T);
+  fireworks.update(T);
+  driveFx(T);
   const tOpen = phaseT(PHASE.open, T);
   // 泛光先起，礼物闪光等盒盖抬起后再达到峰值。
-  flashAt(flashGift, clamp01((tOpen - .32) / .68), 3.2, GIFT_TOP, .25);
+  flashAt(flashGift, clamp01((tOpen - .32) / .68), 2.8, GIFT_TOP, .2);
 
   /* 光之精灵与彗尾 */
   const tS = phaseT(PHASE.spiral, T);
@@ -474,7 +514,7 @@ function updateScene(T) {
     cometCore.scale.set(1.05 * pulse, 1.05 * pulse, 1);
     cometHalo.scale.set(1.9 * pulse, 1.9 * pulse, 1);
     cometCore.material.rotation = T * .5;
-    cometStreak.material.opacity = op * .75;
+    cometStreak.material.opacity = op * .4;
     cometLight.intensity = 9 * op;
     const fade = 1 - smoothstep(.9, 1, tS);   // 收尾淡出，9.7s 处不硬切
     for (const m of trailMats) { m.uniforms.uHead.value = s; m.uniforms.uTime.value = T; m.uniforms.uFade.value = fade; }
@@ -490,11 +530,14 @@ function updateScene(T) {
   pool.visible = T >= PHASE.scatter.start - .01;
   poolTwin.visible = pool.visible;
   if (pool.visible) {
-    const s2 = easeOutCubic(phaseT(PHASE.scatter, T));
+    // 爆散：像烟花那样先冲出去再减速（easeOutQuint），绽放的一瞬间整体泛一下暖光
+    const s2 = easeOutQuint(phaseT(PHASE.scatter, T));
     const g2 = easeInOutCubic(phaseT(PHASE.gather, T));
+    const burstGlow = T > PHASE.scatter.start ? Math.exp(-(T - PHASE.scatter.start) * 3.4) : 0;
     for (const m of poolMats) {
       m.uniforms.uTime.value = T; m.uniforms.uForm.value = formT;
       m.uniforms.uS2.value = s2; m.uniforms.uG2.value = g2;
+      m.uniforms.uBurstGlow.value = burstGlow;
       // 星盘转角：起转快、随后减慢；漏斗转角：聚拢起匀速，成树过程中逐渐停住
       m.uniforms.uSpin.value = T > PHASE.scatter.start ? 5 * (1 - Math.exp(-(T - PHASE.scatter.start) * .6)) : 0;
       m.uniforms.uSwirl.value = T > PHASE.gather.start ? 4.2 * (T - PHASE.gather.start) * (1 - .6 * formT) : 0;
@@ -503,28 +546,28 @@ function updateScene(T) {
     }
   }
 
-  flashAt(flashBurst, clamp01(phaseT(PHASE.scatter, T) / .7), 3.6, END, .5);
+  flashAt(flashBurst, clamp01(phaseT(PHASE.scatter, T) / .7), 2.6, END, .38);
 
   /* 树、缎带灯串、爱心 */
   tree.update(T);
   ribbon.update(T);
   heart.update(T);
   const tH = phaseT(PHASE.heart, T);
-  flashAt(flashHeart, clamp01(tH / .5), 3, heart.group.position);
+  flashAt(flashHeart, clamp01(tH / .5), 2.6, heart.group.position, .5);
 
-  /* 雪 */
-  snow.update(T, clamp01((T - SHOW_END) / 2.6));
+  /* 雪：丝带牵到一半开始飘，爱心成形时漫天 —— 圣夜的味道 */
+  snow.update(T, smoothstep(PHASE.ribbon.start + 1.5, PHASE.heart.start + 2.5, T));
   dust.update(T);
   if (useMirror) mirror.sync();
 
-  /* 泛光节奏：每个增强都带平滑包络，时间线边界处不出现亮度阶跃 */
+  /* 泛光节奏：每个增强都带平滑包络，时间线边界处不出现亮度阶跃（幅度收着点，亮而不炸） */
   let b = .55 + .03 * smoothstep(PHASE.idle.start, PHASE.idle.end, T);
-  if (T > PHASE.open.start) b += .4 * smoothstep(0, .28, tOpen) * Math.pow(1 - tOpen, 2);
+  if (T > PHASE.open.start) b += .3 * smoothstep(0, .28, tOpen) * Math.pow(1 - tOpen, 2);
   if (T > PHASE.scatter.start) {
     const ts = phaseT(PHASE.scatter, T);
-    b += .7 * smoothstep(0, .3, ts) * Math.pow(1 - ts, 1.6);
+    b += .32 * smoothstep(0, .3, ts) * Math.pow(1 - ts, 1.6);
   }
-  if (T > PHASE.heart.start) b += .35 * smoothstep(0, .25, tH) * Math.pow(1 - tH, 2);
+  if (T > PHASE.heart.start) b += .3 * smoothstep(0, .25, tH) * Math.pow(1 - tH, 2);
   bloom.strength = b;
 }
 
@@ -554,7 +597,6 @@ function updateCamera(T) {
     }
     camera.position.copy(camPos);
     camera.lookAt(camLook);
-    camera.rotateX(camShake.sx); camera.rotateY(camShake.sy);   // 冲击瞬间的镜头微抖（阻尼后归零）
   }
 }
 
@@ -589,7 +631,8 @@ for (const obj of hidden) obj.visible = false;
 for (const warmupT of [
   0, ARRIVE + .2, PHASE.open.start + .55, COMET_START, PHASE.spiral.start + .5,
   PHASE.scatter.start + .25, PHASE.form.end, PHASE.ribbon.start + .3,
-  PHASE.heart.start + .3, SHOW_END + .5,
+  // 时刻必须都早于 UNLOCK_AT：updateCamera 一旦越过解锁时刻就会把镜头交给轨道相机，编排机位整段失效
+  PHASE.heart.start + .3, PHASE.heart.start + 1.7, SHOW_END + .5,
 ]) {
   updateScene(warmupT);
   updateCamera(warmupT);
@@ -629,10 +672,11 @@ window.__debugComet = s => { // 调试探针：采样彗星轨迹
   return { x: +v.x.toFixed(2), y: +v.y.toFixed(2), z: +v.z.toFixed(2) };
 };
 if (qs.has("debug")) window.__noel = { // 仅 ?debug 时暴露，供运行中调灯光 / 泛光 / 机位
-  THREE, scene, camera, renderer, post, bloom, controls, gifts, entrance, vortex, pool, perf,
+  THREE, scene, camera, renderer, post, bloom, controls, gifts, entrance, vortex, pool, perf, fireworks, ambience,
   seek: t => { T = t; },
   get T() { return T; },
   free: v => { freeCam = !!v; },
+  get locked() { return !unlocked; },   // 镜头是否仍由编排掌控（测试用：启动后不应被提前解锁）
   // 逐帧检查用：按给定的 T 跑一遍场景状态（不渲染、不改播放进度），返回可断言的数值。
   sample: t => {
     const prev = T;

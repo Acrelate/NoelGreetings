@@ -1,5 +1,5 @@
 // 入场（0 → 2.4s）：星芒从四面八方沿弧线汇聚到礼物表面 → 撞击闪光 + 冲击波 → 礼物“由星尘凝形”自下而上
-// 显形 → 一道掠过的光泽、背后的圣光与地面法阵。全部是主时钟 T 的纯函数（定格 / 跳过 / 重播一致）。
+// 显形 → 一道掠过的光泽、背后的圣光与地面荡开的一圈涟漪。全部是主时钟 T 的纯函数（定格 / 跳过 / 重播一致）。
 
 import * as THREE from "three";
 import {
@@ -48,43 +48,6 @@ export function giftSurfacePoints(hero, count, seed = 501) {
     cursor += n;
   });
   return out;
-}
-
-// 地面法阵：几圈刻度环 + 六段弧 + 辐条，各自以不同速度反向旋转；线宽随分辨率恒定
-export function createMagicCircle({ size = 5.4, color = 0xff73b4, y = .014 } = {}) {
-  const mat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    uniforms: { uTime: { value: 0 }, uPower: { value: 0 }, uColor: { value: new THREE.Color(color) } },
-    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }`,
-    fragmentShader: `
-      uniform float uTime, uPower; uniform vec3 uColor; varying vec2 vUv;
-      // 以恒定线宽画一圈环；dash > 0 时按角度切成虚线
-      float ring(float r, float radius, float w, float dash, float phase) {
-        float d = 1. - smoothstep(w, w * 2.4, abs(r - radius));
-        return dash > 0. ? d * step(.5, fract(phase * dash)) : d;
-      }
-      void main(){
-        vec2 p = (vUv - .5) * 2.;
-        float r = length(p);
-        if (r > 1. || uPower <= 0.) discard;
-        float ang = atan(p.y, p.x + 1e-6) / 6.2831853;     // 0 → 1 圈
-        float w = fwidth(r) * .75 + .002;
-        float g = ring(r, .965, w, 0., 0.)                                  // 最外圈实线
-                + ring(r, .93, w, 72., ang + uTime * .012)                  // 细刻度
-                + ring(r, .80, w, 6., ang - uTime * .03) * .9               // 六段弧（反向）
-                + ring(r, .78, w, 0., 0.) * .3
-                + ring(r, .60, w, 36., ang + uTime * .02)                   // 中圈虚线
-                + ring(r, .585, w, 0., 0.) * .3;
-        float spoke = max(1. - smoothstep(w, w * 2.4, abs(p.x)), 1. - smoothstep(w, w * 2.4, abs(p.y)));
-        g += spoke * step(.6, r) * step(r, .8) * .5;
-        float glow = exp(-r * r * 2.6) * .12;                               // 中心柔光
-        vec3 col = mix(uColor, vec3(1., .95, .98), g * .7);
-        gl_FragColor = vec4(col * (g * .95 + glow * uColor) * uPower * smoothstep(1., .9, r), 1.);
-      }`,
-  });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
-  mesh.rotation.x = -Math.PI / 2; mesh.position.y = y; mesh.visible = false; mesh.renderOrder = 1;
-  return { mesh, mat, set(T, power) { mesh.visible = power > 0; mat.uniforms.uTime.value = T; mat.uniforms.uPower.value = power; } };
 }
 
 const ASSEMBLE_DECL = `
@@ -163,14 +126,13 @@ export function createEntrance({ hero, dissolve, tier = 1 }) {
   assemble.frustumCulled = false; assemble.visible = false; assemble.renderOrder = 3;
   group.add(assemble);
 
-  /* 闪光、冲击波、圣光、法阵 */
-  const burst = sprite(burstTexture(), 0xffe6ef); burst.position.copy(origin); group.add(burst);
-  const wave = sprite(ringTexture(), 0xffb3d2); wave.position.copy(origin); group.add(wave);
-  const floorWave = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: ringTexture(), color: 0xff9ec2, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  /* 星光绽放、涟漪、圣光 */
+  const burst = sprite(burstTexture(), 0xfff1e2); burst.position.copy(origin); group.add(burst);
+  const wave = sprite(ringTexture(), 0xffc4d0); wave.position.copy(origin); group.add(wave);
+  const floorWave = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: ringTexture(), color: 0xffb9aa, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
   floorWave.rotation.x = -Math.PI / 2; floorWave.position.set(origin.x, .02, origin.z); floorWave.visible = false; group.add(floorWave);
-  const rays = sprite(raysTexture(), 0xff9cc6); rays.material.depthTest = true;   // 圣光在礼物背后，被盒身遮挡
+  const rays = sprite(raysTexture(), 0xffb4c0); rays.material.depthTest = true;   // 圣光在礼物背后，被盒身遮挡
   rays.position.set(origin.x, .75, origin.z); rays.scale.setScalar(6.4); rays.visible = false; group.add(rays);
-  const circle = createMagicCircle(); circle.mesh.position.set(origin.x, .014, origin.z); group.add(circle.mesh);
 
   function update(T) {
     const on = T < 2.2;
@@ -185,7 +147,7 @@ export function createEntrance({ hero, dissolve, tier = 1 }) {
 
     const t1 = clamp01((T - ARRIVE) / .5), t2 = clamp01((T - ARRIVE) / .9), t3 = clamp01((T - ARRIVE) / 1.15);
     burst.visible = T >= ARRIVE && t1 < 1;
-    if (burst.visible) { burst.scale.setScalar(.6 + easeOutCubic(t1) * 3.8); burst.material.opacity = Math.pow(1 - t1, 2) * .8; burst.material.rotation = -.3 + T * .25; }
+    if (burst.visible) { burst.scale.setScalar(.6 + easeOutCubic(t1) * 3.4); burst.material.opacity = Math.pow(1 - t1, 2) * .6; burst.material.rotation = -.3 + T * .25; }
     wave.visible = T >= ARRIVE && t2 < 1;
     if (wave.visible) { wave.scale.setScalar(.3 + easeOutQuint(t2) * 6.5); wave.material.opacity = Math.pow(1 - t2, 1.6) * .35; }
     floorWave.visible = T >= ARRIVE && t3 < 1;
@@ -196,8 +158,7 @@ export function createEntrance({ hero, dissolve, tier = 1 }) {
     const tB = T - PHASE.open.start - .35;
     const surge = Math.exp(-tB * tB * 9) * .12;   // 开盒瞬间的涌动
     rays.visible = raysOn > 0;
-    if (rays.visible) { rays.material.opacity = raysOn * (.085 + .025 * Math.sin(T * 1.7)) + surge; rays.material.rotation = T * .04 + Math.sin(T * .3) * .05; }
-    circle.set(T, smoothstep(ARRIVE, ARRIVE + .55, T) * (1 - smoothstep(2.9, 3.8, T)) * .8);
+    if (rays.visible) { rays.material.opacity = raysOn * (.075 + .02 * Math.sin(T * 1.7)) + surge; rays.material.rotation = T * .04 + Math.sin(T * .3) * .05; }
   }
   update(0);
   return { group, update, assembleMat, origin, count: N };

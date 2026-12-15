@@ -93,7 +93,7 @@ export function createDust({ count = 420, pixelRatio = 1 }) {
       void main(){
         float a = pow(smoothstep(1., 0., length(gl_PointCoord * 2. - 1.)), 2.4) * vA;
         if (a < .003) discard;
-        gl_FragColor = vec4(vec3(.92, .84, 1.), a);
+        gl_FragColor = vec4(vec3(.98, .9, .9), a);
       }`,
   });
   const points = new THREE.Points(geo, mat);
