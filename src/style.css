@@ -165,6 +165,14 @@ button { font: inherit }
   .intro .hue input { width: 116px }
 }
 
+.tap-hint {
+  position: absolute; z-index: 2; left: 50%; bottom: 22%; transform: translateX(-50%);
+  font-size: 11px; letter-spacing: 4px; color: var(--accent-soft);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, .8);
+  opacity: 0; transition: opacity .8s; pointer-events: none; white-space: nowrap;
+}
+.tap-hint.on { opacity: .85 }
+
 /* —— 加载 —— */
 .loading {
   position: absolute; z-index: 5; inset: 0; display: flex; flex-direction: column;

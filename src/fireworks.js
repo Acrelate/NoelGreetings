@@ -29,14 +29,16 @@ const SLOTS = [
   { pattern: "peony",  a: [1, .62, .50], b: [1, .92, .82] },   // 蜜桃牡丹
 ];
 
-// 版面锚点与相对大小。横屏：右上角的天空、树冠背后、树尖爱心旁 —— 左侧代码面板与右侧祝福文字处不放；
-// 竖屏 / 方形取景框：树的两侧与树尖爱心旁。
+// 版面锚点与相对大小。横屏：两侧的天空（爱心烟花在树尖左侧、礼花避开树冠背后），左侧代码面板与右侧祝福文字处不放；
+// 竖屏 / 方形取景框：树的两侧与树尖旁。
 // u / v 是取景框内的归一化坐标（左上为原点）；带 world 的锚点先把这个世界坐标投到屏幕上、再沿这条视线推到树后，
 // 所以“爱心旁”“树冠背后”在任何版面下都对得上
 function anchorTables(refs) {
+  // 爱心烟花贴着树尖反而被树冠的亮度吞掉：横屏挪到树尖左上的天空里，竖屏小幅左移
+  const heartSide = d => new THREE.Vector3(refs.heart.x + d, refs.heart.y + .55, refs.heart.z);
   return {
-    WIDE: [{ world: refs.heart, s: .62 }, { u: .79, v: .11, s: .95 }, { u: .90, v: .10, s: .58 }, { world: refs.crown, s: 1.05 }, { u: .69, v: .07, s: .55 }],
-    TALL: [{ world: refs.heart, s: .55 }, { u: .16, v: .44, s: 1.0 }, { u: .84, v: .41, s: 1.0 }, { world: refs.crown, s: 1.05 }, { u: .79, v: .12, s: .55 }],
+    WIDE: [{ world: heartSide(-3.6), s: .7 }, { u: .85, v: .10, s: .9 }, { u: .945, v: .10, s: .55 }, { world: refs.crown, s: .88 }, { u: .78, v: .08, s: .5 }],
+    TALL: [{ world: heartSide(-1.3), s: .58 }, { u: .16, v: .44, s: 1.0 }, { u: .84, v: .41, s: 1.0 }, { world: refs.crown, s: .88 }, { u: .79, v: .12, s: .55 }],
   };
 }
 
@@ -46,7 +48,7 @@ const DISTANT = [{ slot: 4, burst: 5.4, anchor: 1 }, { slot: 5, burst: 7.1, anch
 // 各花型允许的锚点：树尖旁（0）只留给爱心烟花，别的花型开在那里会把树尖的爱心盖住；
 // 垂柳的光雨会往下落一大片，横屏只开在树冠背后（右上角下方就是祝福文字），竖屏开在树两侧和背后
 const ALLOWED = {
-  WIDE: { heart: [0], willow: [3], peony: [1, 2, 4, 3], ring: [1, 2, 4, 0] },
+  WIDE: { heart: [0], willow: [3], peony: [1, 2, 4], ring: [1, 2, 4, 0] },
   TALL: { heart: [0, 4], willow: [1, 2, 3], peony: [1, 2, 3, 4], ring: [1, 2, 3, 0] },
 };
 
@@ -64,9 +66,11 @@ const VERT_BODY = `
     p.x += sin(u * 7. + aSeed.x * 6.28) * .14 * u;
     return p;
   }
-  // 绽放：带空气阻力的径向飞行 + 重力下坠。闭式解，任意时刻可直接求值
+  // 绽放：带空气阻力的径向飞行 + 重力下坠。闭式解，任意时刻可直接求值。
+  // 时间带 .09s 的“提前量”：火花从一个小圆盘起爆而不是聚在一个点上 —— 起爆瞬间不会
+  // 在 1/4 分辨率的泛光缓冲里缩成几个像素、再被放大成方块
   vec3 travel(float age) {
-    float s = (1. - exp(-uDrag * age)) / uDrag;
+    float s = (1. - exp(-uDrag * (age + .09))) / uDrag;
     vec3 p = uOrigin + (uBasis * aDir) * (uSpeed * aSeed.z * s);
     p.y -= uGravity / uDrag * max(age - s, 0.);
     return p;
@@ -128,10 +132,12 @@ function directions(pattern, n, total, rng) {
 }
 
 // tier：粒量档位；refs：树尖爱心与树冠中段的世界坐标（定位用）；place：(锚点, 景深, 时刻, 位置出参, 基向量出参) → 世界坐标
-//（见 main.js 的 frameToWorld）；layout：() => { aspect 取景框宽高比, key 版面版本号 }，版面变化时重新定位
-export function createFireworks({ tier = 1, pixelRatio = 1, softTex = null, refs, place, layout }) {
+//（见 main.js 的 frameToWorld）；layout：() => { aspect 取景框宽高比, key 版面版本号 }，版面变化时重新定位；
+// camera + interactive：终章解锁后点屏幕放烟花的互动槽位（见 spawn）
+export function createFireworks({ tier = 1, pixelRatio = 1, softTex = null, refs, place, layout, camera = null, interactive = 0 }) {
   const group = new THREE.Group(), rng = createRng(1204), tables = anchorTables(refs);
-  const slots = SLOTS.map(def => {
+  // 每个槽位一种花型、一套固定几何；排片烟花与点击烟花共用同一套构建
+  const buildShell = def => {
     const pat = PATTERNS[def.pattern], n = Math.round(pat.n * tier), tail = Math.round(26 * Math.max(tier, .5)), total = n + tail;
     const seed = new Float32Array(total * 4), kind = new Float32Array(total), willow = def.pattern === "willow";
     // aSeed：x 相位 / y 尺寸 / z 初速系数 / w 色相
@@ -156,12 +162,56 @@ export function createFireworks({ tier = 1, pixelRatio = 1, softTex = null, refs
       map: softTex, color: new THREE.Color(...def.a).lerp(new THREE.Color(1, 1, 1), .55), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
     }));
     flash.visible = false; group.add(flash);
-    return { pattern: def.pattern, pat, mat, mesh, flash, resolved: new Map(), layoutKey: "" };
-  });
+    return { pattern: def.pattern, pat, mat, mesh, flash, resolved: new Map(), layoutKey: "", ev: null };
+  };
+  const slots = SLOTS.map(buildShell);
+
+  /* —— 互动烟花：点屏幕，在那里升空并炸开（终章解锁后可用，指针接线在 main.js）—— */
+  const TAP_DEFS = [SLOTS[2], SLOTS[1], SLOTS[3]];   // 牡丹 / 垂柳 / 光环轮换（爱心留给树尖的第一发）
+  const TAP_DEPTH = 26;                              // 爆点沿视线离镜头的距离（烟花与树之间的景深）
+  const TAP_RISE = .8;                               // 点击烟花升空更快：等 .8s 就炸
+  const tapSlots = interactive > 0 ? TAP_DEFS.map(buildShell) : [];
+  let tapCursor = 0, tapTotal = 0, lastTap = null, now = 0;   // now：update 写回的主时钟，供 spawn 记时刻
+  const raycaster = new THREE.Raycaster(), tapPoint = new THREE.Vector3();
+  const tapAxis = q => ({ right: new THREE.Vector3(1, 0, 0).applyQuaternion(q), up: new THREE.Vector3(0, 1, 0).applyQuaternion(q), fwd: new THREE.Vector3(0, 0, -1).applyQuaternion(q) });
+  function spawn(nx, ny) {
+    if (!tapSlots.length || !camera) return null;
+    const s = tapSlots[tapCursor++ % tapSlots.length];
+    raycaster.setFromCamera({ x: nx, y: ny }, camera);
+    raycaster.ray.at(TAP_DEPTH, tapPoint);
+    tapPoint.y = Math.min(Math.max(tapPoint.y, 4.6), 15.5);   // 留在天空里：不没进树冠，也不飘出画面
+    const { right, up, fwd } = tapAxis(camera.quaternion);
+    s.ev = {
+      launch: now, burst: now + TAP_RISE, origin: tapPoint.clone(), scale: 1.12,
+      base: new THREE.Vector3(tapPoint.x, Math.max(tapPoint.y - 4.4, .3), tapPoint.z),
+      basis: new THREE.Matrix3().set(right.x, up.x, fwd.x, right.y, up.y, fwd.y, right.z, up.z, fwd.z),
+    };
+    tapTotal++;
+    lastTap = s.ev.origin.clone();
+    return lastTap;
+  }
+  function updateTaps(T) {
+    for (const s of tapSlots) {
+      const ev = s.ev;
+      s.mesh.visible = s.flash.visible = !!ev;
+      if (!ev) continue;
+      if (T < ev.launch || T > ev.burst + s.pat.life + .3) { s.ev = null; continue; }   // 重播回退：旧的一泼直接作废
+      const u = s.mat.uniforms, age = T - ev.burst;
+      u.uTime.value = T; u.uPower.value = 1; u.uRise.value = ev.launch; u.uBurst.value = ev.burst;
+      u.uSpeed.value = s.pat.speed * ev.scale;
+      u.uOrigin.value.copy(ev.origin); u.uBase.value.copy(ev.base); u.uBasis.value.copy(ev.basis);
+      if (age >= 0 && age < .5) {
+        s.flash.position.copy(ev.origin);
+        s.flash.scale.setScalar(3.4 * ev.scale + age * 8);
+        s.flash.material.opacity = Math.pow(1 - age / .5, 2) * .32;
+      } else s.flash.visible = false;
+    }
+  }
 
   const pos = new THREE.Vector3(), basis = { right: new THREE.Vector3(), up: new THREE.Vector3(), fwd: new THREE.Vector3() };
 
   function update(T) {
+    now = T;
     const lay = layout(), wide = lay.aspect >= 1.2, table = wide ? tables.WIDE : tables.TALL, allowed = wide ? ALLOWED.WIDE : ALLOWED.TALL;
     for (let j = 0; j < slots.length; j++) {
       const s = slots[j]; let ev = null;
@@ -174,7 +224,7 @@ export function createFireworks({ tier = 1, pixelRatio = 1, softTex = null, refs
       if (m >= 0 && T <= t0 + m * period + RISE + s.pat.life + .1) {
         const list = allowed[s.pattern];
         let k = list[(j * 2 + m * 3 + (j * 7 + m * 13) % 5) % list.length];
-        if (j === 0 && m === 0) k = 0;                                   // 第一发固定在树尖爱心旁
+        if (j === 0 && m === 0) k = 0;                                   // 第一发固定在树尖旁
         ev = { launch: t0 + m * period, burst: t0 + m * period + RISE, anchor: k, depth: DEPTH, scale: 1 };
       }
       s.mesh.visible = s.flash.visible = !!ev;
@@ -195,14 +245,19 @@ export function createFireworks({ tier = 1, pixelRatio = 1, softTex = null, refs
       u.uTime.value = T; u.uPower.value = 1; u.uRise.value = ev.launch; u.uBurst.value = ev.burst;
       u.uSpeed.value = s.pat.speed * r.scale;
       u.uOrigin.value.copy(r.origin); u.uBase.value.copy(r.base); u.uBasis.value.copy(r.basis);
-      // 绽放柔光：半秒内散开、熄灭
+      // 绽放柔光：起爆就足够大（小而亮的闪光会在 1/4 分辨率的泛光里缩成一个方块），半秒内散开、熄灭
       if (age >= 0 && age < .5) {
         s.flash.position.copy(r.origin);
-        s.flash.scale.setScalar(1.8 * r.scale + age * 7);
-        s.flash.material.opacity = Math.pow(1 - age / .5, 2) * .5;
+        s.flash.scale.setScalar(3.4 * r.scale + age * 8);
+        s.flash.material.opacity = Math.pow(1 - age / .5, 2) * .32;
       } else s.flash.visible = false;
     }
+    updateTaps(T);
   }
   update(0);
-  return { group, update, count: slots.reduce((sum, s) => sum + s.mesh.geometry.attributes.aKind.count / 4, 0) };
+  return {
+    group, update, spawn: tapSlots.length ? spawn : null,
+    tapsInfo: tapSlots.length ? () => ({ active: tapSlots.filter(s => s.ev).length, total: tapTotal, last: lastTap && lastTap.clone() }) : null,
+    count: slots.concat(tapSlots).reduce((sum, s) => sum + s.mesh.geometry.attributes.aKind.count / 4, 0),
+  };
 }

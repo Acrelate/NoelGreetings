@@ -207,10 +207,11 @@ export function createGifts(softTex, pixelRatio = 1) {
   };
   const halo = sprite(TH.halo.hex, 4.8); halo.position.y = .5; hero.group.add(halo);
   const haloCore = sprite(TH.pearl.hex, 2.1); haloCore.position.y = .55; hero.group.add(haloCore);
+  // 地面光晕与冲击环以礼物为中心（礼物不在世界原点：光柱必须穿过圆环的圆心）
   const groundGlow = new THREE.Mesh(new THREE.PlaneGeometry(13, 13), new THREE.MeshBasicMaterial({ map: softTex, color: TH.groundGlow.hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-  groundGlow.rotation.x = -Math.PI / 2; groundGlow.position.y = .012; root.add(groundGlow);
+  groundGlow.rotation.x = -Math.PI / 2; groundGlow.position.set(GIFT_LAYOUT[0].x, .012, GIFT_LAYOUT[0].z); root.add(groundGlow);
   const ringWave = new THREE.Mesh(new THREE.RingGeometry(.94, 1, 96), new THREE.MeshBasicMaterial({ color: TH.ringWave.hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-  ringWave.rotation.x = -Math.PI / 2; ringWave.position.y = .02; root.add(ringWave);
+  ringWave.rotation.x = -Math.PI / 2; ringWave.position.set(GIFT_LAYOUT[0].x, .02, GIFT_LAYOUT[0].z); root.add(ringWave);
 
   // 树下的两只小礼物
   const friends = [

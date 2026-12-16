@@ -421,7 +421,8 @@ function frameToWorld(anchor, depth, T, out, basis) {
   return out;
 }
 const fireworks = createFireworks({
-  tier: lowEnd ? .4 : 1, pixelRatio: px, softTex, place: frameToWorld,
+  tier: lowEnd ? .4 : 1, pixelRatio: px, softTex, place: frameToWorld, camera,
+  interactive: 3,   // 点屏幕放烟花的互动槽位（轮换三种花型）
   refs: { heart: new THREE.Vector3(0, HEART_Y + .2, TREE.z), crown: new THREE.Vector3(0, TREE.y0 + TREE.h * .62, TREE.z) },
   layout: () => ({ aspect: frameSize.x / Math.max(frameSize.y, 1), key: layoutKey }),
 });
@@ -468,6 +469,28 @@ replayBtn.addEventListener("click", () => {
   T = 0; unlocked = false;
   controls.enabled = false; controls.autoRotate = false;
 });
+
+/* 终章解锁后点一下屏幕，就在那里放一朵烟花（按下到抬起几乎没有位移才算点击，拖动仍是旋转视角） */
+let tapDown = null;
+canvas.addEventListener("pointerdown", e => { tapDown = [e.clientX, e.clientY, performance.now()]; }, { passive: true });
+canvas.addEventListener("pointerup", e => {
+  if (!tapDown || introActive || !unlocked) return;
+  const moved = Math.hypot(e.clientX - tapDown[0], e.clientY - tapDown[1]), held = performance.now() - tapDown[2];
+  tapDown = null;
+  if (held > 450 || moved > 8) return;
+  fireworks.spawn((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+}, { passive: true });
+
+// 一次性提示：解锁那一刻告诉观众可以点屏幕放烟花
+const tapHint = document.createElement("div");
+tapHint.className = "tap-hint"; tapHint.textContent = "点一下屏幕，放一朵烟花";
+document.querySelector(".stage").append(tapHint);
+function showTapHint() {
+  if (tapHint.classList.contains("on")) return;
+  tapHint.classList.add("on");
+  setTimeout(() => tapHint.classList.remove("on"), 4200);
+  setTimeout(() => tapHint.remove(), 5200);
+}
 
 /* 背景音乐：页面加载即尝试播放，被浏览器拦截时首次点击自动恢复 */
 const music = createMusic();
@@ -622,6 +645,7 @@ function updateCamera(T) {
     controls.autoRotate = true;
     controls.target.copy(camLook);
     controls.update();
+    showTapHint();
   }
   if (unlocked) {
     controls.update();
@@ -717,6 +741,7 @@ if (qs.has("debug")) window.__noel = { // 仅 ?debug 时暴露，供运行中调
   seek: t => { T = t; },
   get T() { return T; },
   free: v => { freeCam = !!v; },
+  taps: () => fireworks.tapsInfo && fireworks.tapsInfo(),   // 点击烟花：{ active, total, last }
   get locked() { return !unlocked; },   // 镜头是否仍由编排掌控（测试用：启动后不应被提前解锁）
   // 逐帧检查用：按给定的 T 跑一遍场景状态（不渲染、不改播放进度），返回可断言的数值。
   sample: t => {

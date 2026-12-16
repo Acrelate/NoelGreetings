@@ -16,7 +16,8 @@
 //   10. 配色主题：默认直接使用角色色表、?theme=violet 与 ?hue= 的界面与场景配色、选色面板交互与手机布局，
 //       紫色 / 自定义色相的全阶段 HDR 缓冲同样无 NaN / Inf
 //   11. 起始页：无参数打开先选色再开播，选色不跳转、开启才应用、start=1 跳过起始页、减少动态与调试参数跳过
-//   12. 每帧耗时统计（写入 tests/artifacts）
+//   12. 互动烟花：编排阶段与拖动不触发，解锁后点击在指定位置炸开并给出一次性提示
+//   13. 每帧耗时统计（写入 tests/artifacts）
 
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
@@ -726,8 +727,50 @@ async function main() {
     check("调试参数跳过起始页", await evaluate(cdpSkip, "!document.querySelector('.intro')"));
     check("起始页流程无脚本错误", [cdpI, cdpI2, cdpI3, cdpI4, cdpRM2].every(p => p.errors.length === 0), [cdpI, cdpI2, cdpI3, cdpI4, cdpRM2].flatMap(p => p.errors).join(" | "));
 
-    /* ————— 12. 性能 ————— */
-    console.log(`\n[12] 帧耗时（真实播放，${HEADFUL ? "headful GPU" : "headless SwiftShader"}）`);
+    /* ————— 12. 互动烟花 ————— */
+    console.log("\n[互动] 点击屏幕放烟花");
+    const { cdp: cdpT } = await openTarget(cdpPort, base + "?debug&start=1");
+    pages.push(cdpT);
+    await cdpT.send("Emulation.setDeviceMetricsOverride", { width: 1600, height: 900, deviceScaleFactor: 1, mobile: false });
+    await waitBoot(cdpT);
+    const tapClick = (x, y) => Promise.all([
+      cdpT.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }),
+      cdpT.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }),
+    ]);
+    // 编排阶段：时间线已在走但镜头未解锁 → 点击不放烟花
+    await evaluate(cdpT, "window.__noel.seek(10)");
+    await waitUntil(cdpT, "window.__noel.T > 10.5", 40000);
+    await tapClick(1200, 250);
+    await sleep(400);
+    const lockedTaps = await evaluate(cdpT, "({ locked: window.__noel.locked, ...window.__noel.taps() })");
+    check("编排阶段点击不放烟花", lockedTaps.locked && lockedTaps.total === 0, JSON.stringify(lockedTaps));
+    // 解锁后：点击右上天 → 一朵烟花，爆点在点击一侧的空中
+    await evaluate(cdpT, "window.__noel.seek(24)");
+    const unlockedNow = await waitUntil(cdpT, "!window.__noel.locked", 40000);
+    const hintOn = await evaluate(cdpT, "(() => { const h = document.querySelector('.tap-hint'); return !!h && h.classList.contains('on'); })()");
+    check("解锁镜头交还观众，并出现放烟花的一次性提示", unlockedNow && hintOn, `unlocked=${unlockedNow} hint=${hintOn}`);
+    await waitUntil(cdpT, "window.__noel.T > 24.3", 40000);
+    await tapClick(1200, 250);
+    await sleep(400);
+    const tapInfo = await evaluate(cdpT, "window.__noel.taps()");
+    check("解锁后点击放出一朵烟花，爆点在点击一侧的空中", tapInfo.total === 1 && tapInfo.last && tapInfo.last.x > 0 && tapInfo.last.y > 4 && tapInfo.last.y < 16, JSON.stringify(tapInfo));
+    {
+      await sleep(1300);
+      const { data } = await cdpT.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(resolve(ARTIFACTS, "tap-firework.png"), Buffer.from(data, "base64"));
+    }
+    // 拖动（旋转视角）不生成
+    await cdpT.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 800, y: 400, button: "left", clickCount: 1 });
+    for (let i = 1; i <= 10; i++) await cdpT.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 800 + i * 12, y: 400 + i * 3, button: "left" });
+    await cdpT.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 920, y: 430, button: "left", clickCount: 1 });
+    await sleep(400);
+    const afterDrag = await evaluate(cdpT, "window.__noel.taps()");
+    check("拖动旋转视角不放烟花", afterDrag.total === 1, `total ${afterDrag.total}`);
+    await cdpT.send("Emulation.clearDeviceMetricsOverride");
+    check("互动烟花无脚本错误", cdpT.errors.length === 0, cdpT.errors.join(" | "));
+
+    /* ————— 13. 性能 ————— */
+    console.log(`\n[13] 帧耗时（真实播放，${HEADFUL ? "headful GPU" : "headless SwiftShader"}）`);
     const { cdp: cdpPerf } = await openTarget(cdpPort, base + "?debug");
     pages.push(cdpPerf);
     await waitBoot(cdpPerf);
