@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { createRng, smoothstep } from "./lib.js";
 import { PHASE } from "./timeline.js";
+import { TH } from "./theme.js";
 
 const TAU = Math.PI * 2;
 
@@ -29,7 +30,7 @@ function candleRing({ axis, radius, count, pixelRatio }) {
         float f = .78 + .12 * sin(uTime * (1.1 + aSeed.y * 1.6) + aSeed.x * 6.28) + .1 * sin(uTime * (4.2 + aSeed.y * 3.) + aSeed.x * 23.);
         float size = (.14 + aSeed.z * .16) * uScale * uPx / max(-mv.z, .1);
         vA = uPower * f * (.5 + .5 * aSeed.z);
-        vC = mix(vec3(1., .74, .46), vec3(1., .6, .66), step(.74, fract(aSeed.w * 3.1)));   // 以暖白烛光为主，掺一点玫瑰
+        vC = mix(vec3(1., .74, .46), vec3(${TH.candleRose.glsl}), step(.74, fract(aSeed.w * 3.1)));   // 以暖白烛光为主，掺一点主色
         vCore = smoothstep(.55, 1., fract(aSeed.w * 7.7));
         gl_PointSize = min(size, 46. * uPx);
         gl_Position = projectionMatrix * mv;
@@ -76,7 +77,7 @@ function orbs({ count, pixelRatio }) {
         float size = (.1 + aSeed.z * .22) * uScale * uPx / max(-mv.z, .1);
         float twinkle = .5 + .5 * sin(uTime * (.4 + aSeed.y * .5) + aSeed.x * 11.);
         vA = uPower * (.05 + .07 * twinkle) * (1. - aSeed.w * .45);       // 前景的更淡，免得糊住画面
-        vC = mix(vec3(1., .8, .52), vec3(1., .68, .76), step(.6, fract(aSeed.x * 5.3)));
+        vC = mix(vec3(1., .8, .52), vec3(${TH.orbRose.glsl}), step(.6, fract(aSeed.x * 5.3)));
         gl_PointSize = min(size, 90. * uPx);
         gl_Position = projectionMatrix * mv;
       }`,

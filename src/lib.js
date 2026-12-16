@@ -2,6 +2,7 @@
 // 供 gift / tree / ribbon / heart / snow 各模块复用。
 
 import * as THREE from "three";
+import { TH } from "./theme.js";
 
 /* ————— 数学 ————— */
 
@@ -30,15 +31,15 @@ export function createRng(seed) {
 
 /* ————— 贴图 ————— */
 
-// 柔光圆斑：逐像素计算的高斯衰减（中心白、边缘泛粉），带微量抖动避免放大后出现色带
+// 柔光圆斑：逐像素计算的高斯衰减（中心白、边缘泛主色），带微量抖动避免放大后出现色带
 export function glowTexture() {
   const N = 256, c = document.createElement("canvas"); c.width = c.height = N;
-  const g = c.getContext("2d"), img = g.createImageData(N, N), d = img.data;
+  const g = c.getContext("2d"), img = g.createImageData(N, N), d = img.data, edge = TH.glowEdge.srgb;
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const r = Math.hypot(x + .5 - N / 2, y + .5 - N / 2) / (N / 2), i = (y * N + x) * 4;
     const a = Math.exp(-r * r * 4.5) * (1 - smoothstep(.9, 1, r)), e = 1 - a;   // 高斯衰减：边缘没有可见的“圆盘边”
     const dither = (((x * 73 + y * 151) % 17) / 16 - .5) / 255;
-    d[i] = 255; d[i + 1] = 255 - 60 * e; d[i + 2] = 255 - 32 * e;
+    d[i] = 255; d[i + 1] = 255 - (255 - edge[1]) * e; d[i + 2] = 255 - (255 - edge[2]) * e;
     d[i + 3] = Math.round(Math.min(1, Math.max(0, a + dither)) * 255);
   }
   g.putImageData(img, 0, 0);
@@ -68,18 +69,18 @@ export function flareTexture() {
   return tex;
 }
 
-// 程序化“影棚”环境：暗玫瑰基底 + 几块柔光箱，供漆面 / 缎面 / 金属反射
+// 程序化“影棚”环境：暗主色基底 + 几块柔光箱，供漆面 / 缎面 / 金属反射
 export function studioEnv(renderer) {
   const W = 1024, H = 512, c = document.createElement("canvas"); c.width = W; c.height = H;
   const g = c.getContext("2d");
   const base = g.createLinearGradient(0, 0, 0, H);
-  base.addColorStop(0, "#24101c"); base.addColorStop(.46, "#4a1a33");
-  base.addColorStop(.54, "#0d0509"); base.addColorStop(1, "#030203");
+  base.addColorStop(0, TH.envTop.css); base.addColorStop(.46, TH.envMid.css);
+  base.addColorStop(.54, TH.envHorizon.css); base.addColorStop(1, TH.envFloor.css);
   g.fillStyle = base; g.fillRect(0, 0, W, H);
-  // [x, y, 半径, 压扁比, 颜色, 强度]
+  // [x, y, 半径, 压扁比, 柔光箱颜色, 强度]
   const boxes = [
-    [190, 120, 190, .55, "255,236,244", .95], [640, 95, 150, .5, "255,214,232", .8],
-    [880, 210, 130, .7, "255,170,205", .6], [420, 300, 260, .5, "255,120,180", .35],
+    [190, 120, 190, .55, TH.envBox[0].rgb, .95], [640, 95, 150, .5, TH.envBox[1].rgb, .8],
+    [880, 210, 130, .7, TH.envBox[2].rgb, .6], [420, 300, 260, .5, TH.envBox[3].rgb, .35],
   ];
   for (const [x, y, r, sy, rgb, a] of boxes) {
     g.save(); g.translate(x, y); g.scale(1, sy);

@@ -4,6 +4,7 @@
 
 import * as THREE from "three";
 import { createRng } from "./lib.js";
+import { TH } from "./theme.js";
 
 const SNOW_VERT = `
   attribute vec3 aSeed;      // x 速度种子 / y 相位 / z 尺寸种子
@@ -35,7 +36,7 @@ const SNOW_FRAG = `
     float bokeh = smoothstep(1., .55, d) * smoothstep(1., .3, d);                  // 很软的圆盘
     float a = mix(sharp, bokeh, vBlur) * vA;
     if (a < .004) discard;
-    gl_FragColor = vec4(vec3(1., .86, .93), a);
+    gl_FragColor = vec4(vec3(${TH.snow.glsl}), a);
   }`;
 
 export function createSnow({ count = 1800, pixelRatio = 1 }) {

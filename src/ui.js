@@ -1,5 +1,5 @@
-// 左侧代码编辑器 + 右侧祝福面板。
-// 两者都按主时钟 T 渲染（可跳过/重播），内部只做最小 DOM 差量更新。
+// 左侧代码编辑器 + 右侧祝福面板 + 配色选择。
+// 前两者都按主时钟 T 渲染（可跳过/重播），内部只做最小 DOM 差量更新。
 
 import {
   CODE_LINES, T_MERRY, MERRY_STEP, T_TO, BLESSING_LINES, BLESSING_STARTS, BLESSING_CPS,
@@ -112,4 +112,94 @@ export function createMessage(root) {
     if (!active) caret.remove();
   }
   return { sync };
+}
+
+// 预设色块 + 自定义色相滑杆（起始页与开播后的选色面板共用）。
+// onPick(预设 id) 或 onPick(null, 色相)：由外层决定是立即换色，还是只改选中态。
+// accentAt(hue)：某个色相下的整套角色色（theme.js 的 createTheme）
+function createColorControls({ themes, current, accentAt, onPick }) {
+  const swatches = document.createElement("div"); swatches.className = "swatches";
+  const dots = themes.map(t => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "swatch"; b.style.setProperty("--c", t.swatch);
+    b.title = t.label; b.setAttribute("aria-label", t.label); b.dataset.theme = t.id;
+    b.addEventListener("click", () => onPick(t.id));
+    swatches.append(b); return b;
+  });
+  const custom = document.createElement("label"); custom.className = "hue";
+  const name = document.createElement("span"); name.textContent = "自定义";
+  const slider = document.createElement("input");
+  slider.type = "range"; slider.min = 0; slider.max = 360; slider.step = 1; slider.setAttribute("aria-label", "自定义色相");
+  custom.append(name, slider);
+
+  function sync(sel) {   // 当前配色：预设就点亮对应的色块；自定义则滑杆停在它的色相上
+    dots.forEach(d => d.setAttribute("aria-pressed", String(d.dataset.theme === sel.id)));
+    slider.value = Math.round(sel.hue);
+    slider.style.setProperty("--c", accentAt(sel.hue).uiAccent.css);
+  }
+  slider.addEventListener("input", () => slider.style.setProperty("--c", accentAt(+slider.value).uiAccent.css));
+  // 松手（或停止按键 350ms）后才回调：拖动时 change 只在松手时触发，键盘方向键则每按一下都触发，防抖免得连按连刷
+  let applyTimer = 0;
+  slider.addEventListener("change", () => {
+    clearTimeout(applyTimer);
+    applyTimer = setTimeout(() => onPick(null, +slider.value), 350);
+  });
+  sync(current);
+  return { swatches, custom, sync };
+}
+
+// 开播后的选色面板：挂在按钮栏里、浮在按钮上方。选中即换色（见 main.js）
+export function createPalette(root, { themes, current, accentAt, pick }) {
+  const panel = document.createElement("div"); panel.className = "palette"; panel.hidden = true;
+  const controls = createColorControls({ themes, current, accentAt, onPick: pick });
+  panel.append(controls.swatches, controls.custom);
+  root.append(panel);
+  return {
+    panel,
+    toggle(open) {   // 不传参：开 ↔ 关；传布尔值：强制
+      panel.hidden = typeof open === "boolean" ? !open : !panel.hidden;
+      return !panel.hidden;
+    },
+    sync: controls.sync,
+  };
+}
+
+// 起始页：先选色再开播。色块 / 滑杆只改选中态、并给卡片染上预览色，不刷新页面；
+// 「开启祝福」时把选中的配色交给 start（main.js 决定直接开播还是带 start=1 跳转）
+export function createIntro(root, { themes, current, accentAt, start }) {
+  const intro = document.createElement("section"); intro.className = "intro"; intro.hidden = true;
+  intro.setAttribute("role", "dialog"); intro.setAttribute("aria-label", "选择配色并开启祝福");
+  const card = document.createElement("div"); card.className = "intro-card";
+  const star = document.createElement("div"); star.className = "intro-star"; star.textContent = "✦";
+  const title = document.createElement("h1"); title.className = "intro-title"; title.textContent = "NoelGreetings";
+  const sub = document.createElement("p"); sub.className = "intro-sub"; sub.textContent = "选一种颜色，开启祝福";
+  const go = document.createElement("button"); go.id = "startButton"; go.className = "ghost intro-start"; go.type = "button";
+  go.innerHTML = "开启祝福 <span>✦</span>";
+
+  let selected = { id: current.id, hue: current.hue };
+  const controls = createColorControls({
+    themes, current: selected, accentAt,
+    onPick: (id, hue) => select(id ? { id, hue: themes.find(t => t.id === id).hue } : { id: "custom", hue }),
+  });
+  function select(sel) {
+    selected = sel;
+    controls.sync(sel);
+    const th = accentAt(sel.hue);   // 卡片局部预览：星星、按钮、标题光晕跟着选中的颜色走，页面其它部分不变
+    card.style.setProperty("--accent", th.uiAccent.css);
+    card.style.setProperty("--accent-soft", th.uiSoft.css);
+    card.style.setProperty("--accent-rgb", th.uiAccent.rgb);
+  }
+  go.addEventListener("click", () => start(selected));
+  card.append(star, title, sub, controls.swatches, controls.custom, go);
+  intro.append(card);
+  root.append(intro);
+  select(selected);
+
+  return {
+    show() { intro.hidden = false; },
+    hide() {   // 淡出后移除，场景从同一帧接着演
+      intro.classList.add("out");
+      setTimeout(() => intro.remove(), 450);
+    },
+  };
 }

@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { createRng, sampleSurface, clamp01, phaseT, easeOutBack, smoothstep, raysTexture, GLSL_STAR } from "./lib.js";
 import { PHASE } from "./timeline.js";
+import { TH } from "./theme.js";
 
 const TAU = Math.PI * 2;
 // 经典心形参数曲线（x ±16，y -11 → 11），坐标单位在最后统一缩放
@@ -26,10 +27,11 @@ export function heartTargets(count, seed = 214) {
   const size = new Float32Array(count), seedA = new Float32Array(count), star = new Float32Array(count), delay = new Float32Array(count);
   const nVol = Math.floor(count * .13), nLine = Math.floor(count * .3), nSurf = count - nVol - nLine;
   const lerp = (a, b, t) => a + (b - a) * t;
-  // 配色：底尖深玫红 → 中段艳粉 → 顶部浅粉白
+  // 配色：底尖深主色 → 中段艳 → 顶部浅（三段取自 theme.js）
+  const stops = [TH.heartDeep.lin, TH.heartMid.lin, TH.heartPale.lin];
   const tint = (ys, glow) => {
-    const v = clamp01((ys + 11) / 22), a = v < .5 ? [1, .2 + .3 * v * 2, .42 + .2 * v * 2] : [1, .5 + .34 * (v - .5) * 2, .62 + .26 * (v - .5) * 2];
-    return [a[0] * glow, a[1] * glow, a[2] * glow];
+    const v = clamp01((ys + 11) / 22), i = v < .5 ? 0 : 1, t = v < .5 ? v * 2 : (v - .5) * 2;
+    return stops[i].map((c, k) => lerp(c, stops[i + 1][k], t) * glow);
   };
   const put = (i, x, y, z, glow) => {
     const i3 = i * 3;
@@ -80,7 +82,7 @@ function heartMaterial(pixelRatio, mirror = false) {
         float tw = .45 + .35 * sin(uTime * (1.4 + fract(aSeed) * 2.) + aSeed * 9.1);
         float pulse = pow(max(0., sin(uTime * (.8 + fract(aSeed * .37)) + aSeed * 3.1)), 10.);
         vTw = tw + pulse * aStar * 1.6;
-        vC = aColor * (.7 + .5 * tw) + vec3(1., .9, .95) * pulse * aStar * 1.2;
+        vC = aColor * (.7 + .5 * tw) + vec3(${TH.starPoint.glsl}) * pulse * aStar * 1.2;
         vA = w * (.5 + .5 * tw);
         vStar = aStar;
         if (uMirror > .5) vA *= .22;
@@ -112,10 +114,10 @@ export function createHeart({ count = 3200, pixelRatio = 1, softTex = null }) {
   const mat = heartMaterial(pixelRatio), mirrorMat = heartMaterial(pixelRatio, true);
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false; points.renderOrder = 3; group.add(points);
-  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xff8fbc, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: TH.heartGlow.hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
   glow.scale.set(2.4, 2.4, 1); group.add(glow);
   // 背后的光芒：爱心成型后亮起，随心跳涌动
-  const rays = new THREE.Sprite(new THREE.SpriteMaterial({ map: raysTexture(), color: 0xffb6c8, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const rays = new THREE.Sprite(new THREE.SpriteMaterial({ map: raysTexture(), color: TH.heartRays.hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
   rays.scale.set(5.6, 5.6, 1); rays.position.z = -.25; group.add(rays);
   // 环绕的小星：倾斜环带上绕爱心公转
   const ON = 150, oSeed = new Float32Array(ON * 3), oPos = new Float32Array(ON * 3), oRng = createRng(515);
@@ -140,7 +142,7 @@ export function createHeart({ count = 3200, pixelRatio = 1, softTex = null }) {
       void main(){
         float a = starShape(gl_PointCoord * 2. - 1., vSeed * 6.283, vPx) * vA;
         if (a < .003) discard;
-        gl_FragColor = vec4(vec3(1., .9, .95) * 1.5, a);
+        gl_FragColor = vec4(vec3(${TH.starPoint.glsl}) * 1.5, a);
       }`,
   });
   const orbiters = new THREE.Points(new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(oPos, 3)).setAttribute("aSeed", new THREE.BufferAttribute(oSeed, 3)), orbMat);

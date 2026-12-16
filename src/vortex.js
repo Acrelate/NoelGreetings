@@ -7,6 +7,7 @@ import {
   createRng, quadGeometry, clamp01, smoothstep, easeOutCubic, GLSL_BILLBOARD, GLSL_STAR, GLSL_STREAK_FRAG,
 } from "./lib.js";
 import { PHASE } from "./timeline.js";
+import { TH } from "./theme.js";
 
 const TAU = Math.PI * 2;
 
@@ -33,12 +34,12 @@ const mat = (vertexShader, uniforms, extra = {}) => new THREE.ShaderMaterial({
   vertexShader: DECL + GLSL_BILLBOARD + vertexShader, fragmentShader: QUAD_FRAG, ...extra,
 });
 
-// 粉 / 暖白 / 金三色星芒
+// 主色 / 暖白 / 金三色星芒
 function starColors(rng, n, gold = .3) {
-  const color = new Float32Array(n * 3);
+  const color = new Float32Array(n * 3), rose = TH.star.lin;
   for (let i = 0; i < n; i++) {
     const roll = rng();
-    color.set(roll < gold ? [1, .78, .46] : roll < gold + .35 ? [1, .95, .9] : [1, .64, .74], i * 3);
+    color.set(roll < gold ? [1, .78, .46] : roll < gold + .35 ? [1, .95, .9] : rose, i * 3);
   }
   return color;
 }
@@ -107,7 +108,7 @@ const GALAXY_VERT = `
     float size = aSeed.z * uScale * uPx / max(-mv.z, .1);
     float wave = .5 + .5 * sin(ang * 2. - t * 1.4);             // 沿臂行进的密度波
     float tw = .6 + .4 * sin(uTime * (3. + fract(aSeed.z * 3.7) * 5.) + aSeed.x * 9.);
-    vC = mix(vec3(1., .64, .74), vec3(1., .95, .9), step(.72, fract(aSeed.z * 5.3)));
+    vC = mix(vec3(${TH.star.glsl}), vec3(1., .95, .9), step(.72, fract(aSeed.z * 5.3)));
     vA = uPower * (.25 + .75 * wave) * tw;
     vPx = 1. / max(size, 1.); vSeed = aSeed.x;
     gl_PointSize = min(size, 26. * uPx);

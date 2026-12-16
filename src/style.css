@@ -1,7 +1,13 @@
 :root {
   color-scheme: dark;
-  --pink: #ff8fb8;
-  --pink-soft: #ffd2e2;
+  /* 配色主题：这里的默认值是玫瑰粉，theme.js 按所选主题（?theme= / ?hue=）覆写 */
+  --accent: #ff8fb8;
+  --accent-soft: #ffd2e2;
+  --accent-strong: #ff6e96;
+  --accent-string: #ffb9d3;
+  --accent-rgb: 255, 143, 184;       /* rgba() 里用的主色分量 */
+  --line-rgb: 255, 182, 200;         /* 按钮描边 */
+  --accent-ink-rgb: 20, 10, 16;      /* 按钮底色 */
   --ink: #e6e9f0;
 }
 * { box-sizing: border-box }
@@ -32,20 +38,20 @@ button { font: inherit }
 }
 .ed-tab:after {
   content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
-  background: linear-gradient(90deg, var(--pink), rgba(255, 143, 184, 0));
+  background: linear-gradient(90deg, var(--accent), rgba(var(--accent-rgb), 0));
 }
 .ed-row { display: flex; visibility: hidden }
 .ed-row.on { visibility: visible }
 .ed-num { width: 2ch; margin-right: 1.4em; text-align: right; color: #454c58; flex: none }
 .ed-body { white-space: pre; color: var(--ink) }
-.tk-kw { color: #ff6e96; font-style: normal }
-.tk-st { color: #ffb9d3; font-style: normal }
+.tk-kw { color: var(--accent-strong); font-style: normal }
+.tk-st { color: var(--accent-string); font-style: normal }
 .tk-cm { color: #5c6878; font-style: normal }
 .tk-id { color: var(--ink); font-style: normal }
 .tk-pn { color: #9aa3b0; font-style: normal }
 .caret {
   display: inline-block; width: 8px; height: 1.05em; margin-left: 1px;
-  background: var(--pink-soft); vertical-align: -.18em;
+  background: var(--accent-soft); vertical-align: -.18em;
   animation: blink 1s steps(1) infinite;
 }
 @keyframes blink { 50% { opacity: 0 } }
@@ -58,13 +64,13 @@ button { font: inherit }
 .msg-merry {
   margin: 0; font-family: "Great Vibes", "Times New Roman", serif; font-weight: 400; white-space: nowrap;
   font-size: min(4vw, 61px); line-height: 1.1; color: #f8edf3;
-  text-shadow: 0 0 18px rgba(255, 143, 184, .45), 0 0 60px rgba(255, 143, 184, .25);
+  text-shadow: 0 0 18px rgba(var(--accent-rgb), .45), 0 0 60px rgba(var(--accent-rgb), .25);
 }
 .msg-merry span { visibility: hidden; display: inline-block }
 .msg-merry span.in { visibility: visible }
 .msg-to {
   margin-top: 20px; font-family: "Ma Shan Zheng", "KaiTi", "STKaiti", "楷体", cursive;
-  font-size: clamp(18px, 2vw, 25px); letter-spacing: 2px; color: var(--pink-soft);
+  font-size: clamp(18px, 2vw, 25px); letter-spacing: 2px; color: var(--accent-soft);
   opacity: 0; transform: translateY(10px); transition: opacity .8s, transform .8s;
 }
 .msg-to.in { opacity: 1; transform: none }
@@ -75,24 +81,100 @@ button { font: inherit }
 /* —— 按钮 —— */
 .actions { position: absolute; z-index: 3; right: 5%; bottom: 5.5%; display: flex; gap: 12px }
 .ghost {
-  border: 1px solid rgba(255, 182, 200, .35); border-radius: 999px;
-  background: rgba(20, 10, 16, .35); color: var(--pink-soft);
+  border: 1px solid rgba(var(--line-rgb), .35); border-radius: 999px;
+  background: rgba(var(--accent-ink-rgb), .35); color: var(--accent-soft);
   padding: 9px 18px; font-size: 11px; letter-spacing: 3px; cursor: pointer;
   transition: border-color .25s, box-shadow .25s, transform .25s;
 }
-.ghost:hover { border-color: rgba(255, 182, 200, .7); box-shadow: 0 0 24px rgba(255, 143, 184, .25); transform: translateY(-2px) }
+.ghost:hover { border-color: rgba(var(--line-rgb), .7); box-shadow: 0 0 24px rgba(var(--accent-rgb), .25); transform: translateY(-2px) }
 .ghost.off { opacity: .55; border-style: dashed }
-.ghost span { color: var(--pink) }
+.ghost span { color: var(--accent) }
 .hidden { display: none }
+
+/* —— 配色选择：面板挂在按钮栏里，浮在按钮上方 —— */
+.palette {
+  position: absolute; right: 0; bottom: calc(100% + 10px);
+  display: flex; flex-direction: column; gap: 12px; padding: 12px 14px;
+  border: 1px solid rgba(var(--line-rgb), .35); border-radius: 14px;
+  background: rgba(var(--accent-ink-rgb), .82);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, .45);
+}
+.palette[hidden] { display: none }
+.swatches { display: flex; gap: 10px }
+.swatch {
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+  background: var(--c); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .28);
+  transition: transform .2s, box-shadow .2s;
+}
+.swatch:hover { transform: scale(1.14) }
+.swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--ink), 0 0 12px var(--c) }
+.hue { display: flex; align-items: center; gap: 10px; color: var(--accent-soft); font-size: 11px; letter-spacing: 3px; white-space: nowrap }
+/* 轨道按 OKLCH 色相铺开，与滑杆数值（主色色相）对应；不支持的颜色语法会退回上一行的彩虹渐变 */
+.hue input {
+  -webkit-appearance: none; appearance: none; width: 132px; height: 8px; margin: 0; border-radius: 999px; cursor: pointer;
+  background: linear-gradient(90deg, #f06080, #e8c060, #88d070, #60c8e8, #8088f0, #e070e0, #f06080);
+  background: linear-gradient(to right in oklch increasing hue, oklch(72% .15 0deg), oklch(72% .15 359deg));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .18);
+}
+.hue input::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--c, #fff); border: 2px solid #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .5);
+}
+.hue input::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--c, #fff); border: 2px solid #fff }
+/* 触屏：滑杆的可点区域加高，圆钮加大（轨道本身仍画成 8px） */
+@media (pointer: coarse) {
+  .swatch { width: 32px; height: 32px }
+  .hue input { height: 24px; background-size: 100% 8px; background-position: center; background-repeat: no-repeat }
+  .hue input::-webkit-slider-thumb { width: 22px; height: 22px }
+  .hue input::-moz-range-thumb { width: 20px; height: 20px }
+}
+
+/* —— 起始页：先选色再开播（场景在第 0 帧待命，卡片局部变量随选中的颜色预览） —— */
+.intro {
+  position: absolute; z-index: 6; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: radial-gradient(ellipse at 50% 45%, rgba(0, 0, 0, .2), rgba(0, 0, 0, .72));
+  transition: opacity .45s;
+}
+.intro[hidden] { display: none }
+.intro.out { opacity: 0; pointer-events: none }
+.intro-card {
+  display: flex; flex-direction: column; align-items: center; gap: 18px;
+  padding: 34px 38px; max-width: 100%; text-align: center;
+  border: 1px solid rgba(var(--line-rgb), .28); border-radius: 20px;
+  background: rgba(var(--accent-ink-rgb), .55);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  box-shadow: 0 20px 80px rgba(0, 0, 0, .55);
+}
+.intro-star { font-size: 28px; color: var(--accent); animation: turn 7s linear infinite }
+.intro-title {
+  margin: 0; font-family: "Great Vibes", "Times New Roman", serif; font-weight: 400;
+  font-size: clamp(38px, 6vw, 54px); line-height: 1.15; color: #f8edf3; white-space: nowrap;
+  text-shadow: 0 0 24px rgba(var(--accent-rgb), .35);
+}
+.intro-sub { margin: -4px 0 4px; font-size: 12px; letter-spacing: 5px; color: var(--accent-soft) }
+.intro .swatches { gap: 14px }
+.intro .swatch { width: 34px; height: 34px }
+.intro-start { margin-top: 8px; padding: 12px 30px; font-size: 13px; letter-spacing: 6px }
+@media (max-width: 480px) {
+  .intro { padding: 12px }
+  .intro-card { padding: 26px 22px; gap: 15px }
+  .intro-sub { letter-spacing: 3px }
+  .intro .swatches { gap: 10px }
+  .intro .swatch { width: 32px; height: 32px }
+  .intro .hue input { width: 116px }
+}
 
 /* —— 加载 —— */
 .loading {
   position: absolute; z-index: 5; inset: 0; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 14px;
-  background: #000; color: var(--pink-soft); transition: opacity .7s;
+  background: #000; color: var(--accent-soft); transition: opacity .7s;
 }
+/* 带配色参数打开时，脚本就绪前先显示中性色，不闪一下粉色（见 index.html）*/
+html.retheme .loading, html.retheme .loading-star { color: #f1e8e2 }
 .loading.hidden { opacity: 0; pointer-events: none }
-.loading-star { font-size: 30px; color: var(--pink); animation: turn 2.4s linear infinite }
+.loading-star { font-size: 30px; color: var(--accent); animation: turn 2.4s linear infinite }
 .loading-text { font-size: 11px; letter-spacing: 6px }
 @keyframes turn { to { transform: rotate(360deg) } }
 
@@ -118,7 +200,7 @@ button { font: inherit }
     margin: 1.5vh var(--inset) max(3vh, 12px, env(safe-area-inset-bottom)) 0;
     gap: 8px;
   }
-  .ghost { min-height: 40px; padding: 8px 14px; letter-spacing: 2px }
+  .ghost { min-height: 40px; padding: 8px 10px; font-size: 10.5px; letter-spacing: 1px }   /* 多了「颜色」按钮，小屏横排也要放得下 */
   .editor {
     inset: 0; align-self: stretch; display: flex; flex-direction: column;
     min-height: 0; overflow: hidden; margin-top: max(12px, 5vh);

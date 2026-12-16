@@ -12,7 +12,11 @@
 //   6. ?t=2.4&pause 的定格画面与运行到 2.4s 的状态一致
 //   7. 跳过 / 重播按钮、prefers-reduced-motion 行为
 //   8. 手机、平板横竖屏和桌面的祝福布局
-//   9. 关键帧截图（入场 / 开盒 / 螺旋 / 绽放 / 星盘 / 成树 / 终场 / 烟花 / 祝福）+ 每帧耗时统计（写入 tests/artifacts）
+//   9. 关键帧截图（入场 / 开盒 / 螺旋 / 绽放 / 星盘 / 成树 / 终场 / 烟花 / 祝福）
+//   10. 配色主题：默认直接使用角色色表、?theme=violet 与 ?hue= 的界面与场景配色、选色面板交互与手机布局，
+//       紫色 / 自定义色相的全阶段 HDR 缓冲同样无 NaN / Inf
+//   11. 起始页：无参数打开先选色再开播，选色不跳转、开启才应用、start=1 跳过起始页、减少动态与调试参数跳过
+//   12. 每帧耗时统计（写入 tests/artifacts）
 
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
@@ -191,6 +195,32 @@ async function waitUntil(cdp, expression, timeout = 6000) {
   return false;
 }
 
+// 画面回归：着色器里一个负底数的 pow、一次零向量归一化，会让开了 MSAA 的画面整帧发黑
+// （NaN 经多重采样解析扩散成大块黑斑）。逐时刻把场景渲进 HDR 缓冲、读回半精度浮点，
+// 统计指数位全 1 的像素（NaN / Inf）。
+async function scanHDR(cdp, times) {
+  return evaluate(cdp, `(async () => {
+    const n = window.__noel;
+    if (!n.post) return { skipped: true };   // 改动前的版本没有后期模块（NOEL_ROOT 指向旧目录做前后对比时）
+    const { renderer, post, scene, camera } = n, seek = n.seek;
+    const rt = post.sceneRT, buf = new Uint16Array(rt.width * rt.height * 4), bad = [];
+    for (const t of ${JSON.stringify(times)}) {
+      seek(t);
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+      renderer.setRenderTarget(rt);
+      renderer.render(scene, camera);
+      renderer.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, buf);
+      let count = 0;
+      for (let i = 0; i < buf.length; i++) if (((buf[i] >> 10) & 31) === 31) count++;
+      if (count) bad.push([t, count]);
+    }
+    renderer.setRenderTarget(null);
+    seek(0);
+    for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+    return { samples: ${JSON.stringify(times)}.length, bad };
+  })()`);
+}
+
 /* ————— 断言与报告 ————— */
 
 const checks = [];
@@ -304,32 +334,11 @@ async function main() {
     })()`);
     check("time=2.4 采样值均为有限数", finite);
 
-    // 全时间线画面回归：着色器里一个负底数的 pow、一次零向量归一化，会让开了 MSAA 的画面整帧发黑
-    // （NaN 经多重采样解析扩散成大块黑斑）。逐时刻把场景渲进 HDR 缓冲、读回半精度浮点，
-    // 统计指数位全 1 的像素（NaN / Inf）。冲击瞬间单独加测：闪光、变焦、光束都开在那几帧。
-    const nan = await evaluate(cdp, `(async () => {
-      const n = window.__noel;
-      if (!n.post) return { skipped: true };   // 改动前的版本没有后期模块（NOEL_ROOT 指向旧目录做前后对比时）
-      const { renderer, post, scene, camera } = n, seek = n.seek;
-      const rt = post.sceneRT, buf = new Uint16Array(rt.width * rt.height * 4), bad = [];
-      const times = [];
-      for (let t = 0; t <= 34; t += .25) times.push(+t.toFixed(2));
-      for (const t of [1.01, 1.04, 2.75, 3.7, 9.74, 9.8, 12.51, 18.95]) if (!times.includes(t)) times.push(t);
-      for (const t of times) {
-        seek(t);
-        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
-        renderer.setRenderTarget(rt);
-        renderer.render(scene, camera);
-        renderer.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, buf);
-        let count = 0;
-        for (let i = 0; i < buf.length; i++) if (((buf[i] >> 10) & 31) === 31) count++;
-        if (count) bad.push([t, count]);
-      }
-      renderer.setRenderTarget(null);
-      seek(0);
-      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
-      return { samples: times.length, bad };
-    })()`);
+    // 全时间线画面回归（见 scanHDR）。冲击瞬间单独加测：闪光、变焦、光束都开在那几帧。
+    const times = [];
+    for (let t = 0; t <= 34; t += .25) times.push(+t.toFixed(2));
+    for (const t of [1.01, 1.04, 2.75, 3.7, 9.74, 9.8, 12.51, 18.95]) if (!times.includes(t)) times.push(t);
+    const nan = await scanHDR(cdp, times);
     if (nan.skipped) console.log("  · HDR NaN 扫描跳过（该版本没有 post 模块）");
     else check(`全时间线 HDR 缓冲无 NaN / Inf（${nan.samples} 个时刻）`, nan.bad.length === 0,
       nan.bad.map(([t, c]) => `t=${t}s ×${c}`).join(", "));
@@ -544,8 +553,181 @@ async function main() {
     await cdp.send("Emulation.clearDeviceMetricsOverride");
     check("截图输出完成", SHOTS.length === 17, `${SHOTS.length} 张桌面 + 2 张手机 + 1 张平板`);
 
-    /* ————— 10. 性能 ————— */
-    console.log(`\n[10] 帧耗时（真实播放，${HEADFUL ? "headful GPU" : "headless SwiftShader"}）`);
+    /* ————— 10. 配色主题 ————— */
+    console.log("\n[配色] 主题与选色控件");
+    // 换色是整页导航（配色在加载时烘进着色器与顶点属性）。直接 waitBoot 会在旧文档里提前返回，
+    // 必须等到「新文档且已经是目标配色」；导航途中执行上下文被销毁，求值失败重试即可
+    async function waitTheme(cdp, id) {
+      const t0 = Date.now();
+      for (;;) {
+        try {
+          const ok = await evaluate(cdp, `window.__noel?.theme.id === ${JSON.stringify(id)}`);
+          if (ok) return;
+        } catch { /* 导航途中 */ }
+        if (Date.now() - t0 > 30000) throw new Error(`等待换色到 ${id} 超时`);
+        await sleep(200);
+      }
+    }
+    const themeInfo = `(() => {
+      const t = window.__noel.theme;
+      return { id: t.id, hue: t.hue, accent: getComputedStyle(document.documentElement).getPropertyValue('--accent'),
+        retheme: document.documentElement.classList.contains('retheme'), search: location.search };
+    })()`;
+    const roseInfo = await evaluate(cdp, `(async () => ({ same: (await import('./src/theme.js')).TH === (await import('./src/theme.js')).ROSE, ...${themeInfo} }))()`);
+    check("默认配色直接使用角色色表（不做变换）", roseInfo.same && roseInfo.id === "rose" && roseInfo.accent === "#ff8fb8", JSON.stringify(roseInfo));
+
+    const { cdp: cdpV } = await openTarget(cdpPort, base + "?debug&pause&t=0&theme=violet");
+    pages.push(cdpV);
+    await waitBoot(cdpV);
+    const violet = await evaluate(cdpV, `(async () => ({ swatch: (await import('./src/theme.js')).THEMES.find(t => t.id === "violet").swatch, ...${themeInfo} }))()`);
+    check("?theme=violet 换成紫色，界面配色同步", violet.id === "violet" && violet.accent === violet.swatch && !violet.retheme, JSON.stringify(violet));
+    const vnan = await scanHDR(cdpV, [0, 1.05, 2.45, 3.3, 6.5, 9.85, 12.7, 17.5, 19.7, 21.3, 26.9]);
+    check("紫色全阶段 HDR 缓冲无 NaN / Inf", vnan.bad.length === 0, vnan.bad.map(([t, c]) => `t=${t}s ×${c}`).join(", "));
+    for (const [t, name] of [[2.9, "theme-violet-02.90"], [19.7, "theme-violet-19.70"]]) {
+      await evaluate(cdpV, `window.__noel.seek(${t})`);
+      await sleep(180);
+      const { data } = await cdpV.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(resolve(ARTIFACTS, name + ".png"), Buffer.from(data, "base64"));
+    }
+    check("紫色页面无脚本错误", cdpV.errors.length === 0, cdpV.errors.join(" | "));
+
+    const { cdp: cdpH } = await openTarget(cdpPort, base + "?debug&pause&t=0&hue=160");
+    pages.push(cdpH);
+    await waitBoot(cdpH);
+    const custom = await evaluate(cdpH, themeInfo);
+    check("?hue=160 是自定义配色", custom.id === "custom" && custom.hue === 160, JSON.stringify(custom));
+    const hnan = await scanHDR(cdpH, [0, 1.05, 2.45, 3.3, 6.5, 9.85, 12.7, 17.5, 19.7, 21.3, 26.9]);
+    check("自定义色相全阶段 HDR 缓冲无 NaN / Inf", hnan.bad.length === 0, hnan.bad.map(([t, c]) => `t=${t}s ×${c}`).join(", "));
+    check("自定义配色页面无脚本错误", cdpH.errors.length === 0, cdpH.errors.join(" | "));
+
+    const { cdp: cdpP } = await openTarget(cdpPort, base + "?debug&pause&t=0");
+    pages.push(cdpP);
+    await waitBoot(cdpP);
+    await evaluate(cdpP, "document.querySelector('#colorButton').click()");
+    const opened = await evaluate(cdpP, `({ open: !document.querySelector('.palette').hidden,
+      pressed: [...document.querySelectorAll('.swatch[aria-pressed="true"]')].map(b => b.dataset.theme).join(),
+      expanded: document.querySelector('#colorButton').getAttribute('aria-expanded') })`);
+    check("选色面板展开并点亮当前配色", opened.open && opened.expanded === "true" && opened.pressed === "rose", JSON.stringify(opened));
+    await sleep(150);
+    {
+      const { data } = await cdpP.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(resolve(ARTIFACTS, "palette-open.png"), Buffer.from(data, "base64"));
+    }
+    await evaluate(cdpP, `document.querySelector('.swatch[data-theme="violet"]').click()`);
+    await waitTheme(cdpP, "violet");
+    const picked = await evaluate(cdpP, themeInfo);
+    check("点紫色色块：地址带 theme=violet 并重新开始", picked.id === "violet" && picked.search.includes("theme=violet"), JSON.stringify(picked));
+    await evaluate(cdpP, "document.querySelector('#colorButton').click()");   // 换色重启后面板是关着的，先展开再用滑杆
+    await evaluate(cdpP, `(() => {
+      const s = document.querySelector('.hue input');
+      s.value = 160; s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitTheme(cdpP, "custom");
+    const slid = await evaluate(cdpP, themeInfo);
+    check("自定义滑杆：地址带 hue=160 并重新开始", slid.id === "custom" && slid.hue === 160 && slid.search.includes("hue=160"), JSON.stringify(slid));
+    await cdpP.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await sleep(400);
+    await evaluate(cdpP, "document.querySelector('#colorButton').click()");
+    await sleep(150);
+    const fit = await evaluate(cdpP, `(() => {
+      const r = document.querySelector('.palette').getBoundingClientRect();
+      return { fits: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight };
+    })()`);
+    check("手机竖屏选色面板完整可见", fit.fits, JSON.stringify(fit));
+    {
+      const { data } = await cdpP.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(resolve(ARTIFACTS, "palette-mobile.png"), Buffer.from(data, "base64"));
+    }
+    await cdpP.send("Emulation.clearDeviceMetricsOverride");
+    check("选色交互无脚本错误", cdpP.errors.length === 0, cdpP.errors.join(" | "));
+
+    /* ————— 11. 起始页：先选色再开播 ————— */
+    console.log("\n[起始页] 先选色再开播");
+    const introVisible = `!!document.querySelector('.intro') && !document.querySelector('.intro').hidden && !document.querySelector('.intro').classList.contains('out')`;
+    const introState = `({ intro: ${introVisible}, rows: document.querySelectorAll('.ed-row.on').length,
+      search: location.search, accent: getComputedStyle(document.documentElement).getPropertyValue('--accent'),
+      pressed: [...document.querySelectorAll('.intro .swatch[aria-pressed="true"]')].map(b => b.dataset.theme).join(),
+      music: window.__noelMusic?.playing, skipHidden: document.querySelector('#skipButton').classList.contains('hidden') })`;
+    // 换色开播是整页导航：等到新文档启动、地址带 start=1、且不再有起始页（直接 waitBoot 会在旧文档里提前返回）
+    async function waitStarted(cdp, param) {
+      const t0 = Date.now();
+      for (;;) {
+        try {
+          if (await evaluate(cdp, `window.__noelBooted && location.search.includes('start=1') && location.search.includes(${JSON.stringify(param)}) && !document.querySelector('.intro')`)) return true;
+        } catch { /* 导航途中 */ }
+        if (Date.now() - t0 > 30000) return false;
+        await sleep(200);
+      }
+    }
+
+    const { cdp: cdpI } = await openTarget(cdpPort, base);   // 无任何参数：先进起始页
+    pages.push(cdpI);
+    const introShown = await waitUntil(cdpI, introVisible, 30000);
+    await sleep(1400);   // 起始页期间主时钟必须一直待命
+    const parked = await evaluate(cdpI, introState);
+    check("无参数打开：显示起始页且时间线未开播", introShown && parked.intro && parked.rows === 0 && parked.skipHidden && parked.accent === "#ff8fb8" && parked.pressed === "rose", JSON.stringify(parked));
+    {
+      const { data } = await cdpI.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(resolve(ARTIFACTS, "intro-desktop.png"), Buffer.from(data, "base64"));
+    }
+    await evaluate(cdpI, `document.querySelector('.intro .swatch[data-theme="pine"]').click()`);
+    const pickedIntro = await evaluate(cdpI, introState);
+    check("起始页选色只改选中态，不跳转", pickedIntro.intro && pickedIntro.search === "" && pickedIntro.pressed === "pine" && pickedIntro.rows === 0, JSON.stringify(pickedIntro));
+    await evaluate(cdpI, "document.querySelector('#startButton').click()");
+    const startedPine = await waitStarted(cdpI, "theme=pine");
+    const afterPine = await evaluate(cdpI, introState);
+    const pinePlaying = await waitUntil(cdpI, "document.querySelectorAll('.ed-row.on').length > 0", 15000);
+    check("换色开启：带 start=1 跳到新配色并直接开播", startedPine && afterPine.accent === "#42d785" && !afterPine.intro && pinePlaying, JSON.stringify(afterPine));
+    await evaluate(cdpI, "document.querySelector('#colorButton').click()");
+    await evaluate(cdpI, `document.querySelector('.palette .swatch[data-theme="ice"]').click()`);
+    const startedIce = await waitStarted(cdpI, "theme=ice");
+    check("开播后换色保留 start=1，不再回起始页", startedIce && await evaluate(cdpI, "!document.querySelector('.intro')"), startedIce ? "" : "未进入 ice&start=1");
+
+    const { cdp: cdpI2 } = await openTarget(cdpPort, base + "?theme=violet");
+    pages.push(cdpI2);
+    await waitUntil(cdpI2, introVisible, 30000);
+    const pre = await evaluate(cdpI2, introState);
+    check("?theme=violet 起始页已预选紫色", pre.intro && pre.pressed === "violet" && pre.accent === "#cca0ff", JSON.stringify(pre));
+    await evaluate(cdpI2, "document.querySelector('#startButton').click()");
+    const sameStarted = await waitStarted(cdpI2, "theme=violet");
+    await sleep(600);
+    const afterSame = await evaluate(cdpI2, introState);
+    const samePlaying = await waitUntil(cdpI2, "document.querySelectorAll('.ed-row.on').length > 0", 15000);
+    check("配色未变：不刷新，直接开播并启动音乐", sameStarted && afterSame.search.includes("theme=violet") && !afterSame.intro && afterSame.music === true && samePlaying, JSON.stringify(afterSame));
+
+    const { cdp: cdpI3 } = await openTarget(cdpPort, base);
+    pages.push(cdpI3);
+    await waitUntil(cdpI3, introVisible, 30000);
+    await evaluate(cdpI3, `(() => { const s = document.querySelector('.intro .hue input'); s.value = 160; s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await sleep(700);
+    const customSel = await evaluate(cdpI3, introState);
+    check("起始页自定义滑杆只改选中态", customSel.intro && customSel.search === "", JSON.stringify(customSel));
+    await evaluate(cdpI3, "document.querySelector('#startButton').click()");
+    const customStarted = await waitStarted(cdpI3, "hue=160");
+    check("自定义开启：带 hue=160&start=1 直接开播", customStarted, customStarted ? "" : "未进入 hue=160&start=1");
+
+    const { cdp: cdpI4 } = await openTarget(cdpPort, base);
+    pages.push(cdpI4);
+    await cdpI4.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await waitUntil(cdpI4, introVisible, 30000);
+    const introFit = await evaluate(cdpI4, `(() => { const r = document.querySelector('.intro-card').getBoundingClientRect(); return { fits: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight }; })()`);
+    check("手机竖屏起始页完整可见", introFit.fits, JSON.stringify(introFit));
+    {
+      const { data } = await cdpI4.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(resolve(ARTIFACTS, "intro-mobile.png"), Buffer.from(data, "base64"));
+    }
+    await cdpI4.send("Emulation.clearDeviceMetricsOverride");
+
+    const { cdp: cdpRM2 } = await openTarget(cdpPort, "about:blank", { media: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    pages.push(cdpRM2);
+    await cdpRM2.send("Page.navigate", { url: base });
+    const rmNoIntro = await waitUntil(cdpRM2, "window.__noelBooted && !document.querySelector('.intro')", 30000);
+    check("减少动态效果时跳过起始页直接终章", rmNoIntro);
+    check("调试参数跳过起始页", await evaluate(cdpSkip, "!document.querySelector('.intro')"));
+    check("起始页流程无脚本错误", [cdpI, cdpI2, cdpI3, cdpI4, cdpRM2].every(p => p.errors.length === 0), [cdpI, cdpI2, cdpI3, cdpI4, cdpRM2].flatMap(p => p.errors).join(" | "));
+
+    /* ————— 12. 性能 ————— */
+    console.log(`\n[12] 帧耗时（真实播放，${HEADFUL ? "headful GPU" : "headless SwiftShader"}）`);
     const { cdp: cdpPerf } = await openTarget(cdpPort, base + "?debug");
     pages.push(cdpPerf);
     await waitBoot(cdpPerf);

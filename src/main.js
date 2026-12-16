@@ -6,7 +6,8 @@ import {
   createRng, glowTexture, flareTexture, studioEnv, trailStrip, streakTexture, GLSL_STAR,
 } from "./lib.js";
 import { PHASE, SHOW_END, UNLOCK_AT, REPLAY_AT } from "./timeline.js";
-import { createEditor, createMessage } from "./ui.js";
+import { createEditor, createMessage, createPalette, createIntro } from "./ui.js";
+import { theme, TH, THEMES, createTheme, applyCssTheme, themeUrl } from "./theme.js";
 import { createMusic } from "./music.js";
 import { createGifts, GIFT_LAYOUT } from "./gift.js";
 import { createEntrance, ARRIVE } from "./entrance.js";
@@ -70,10 +71,10 @@ controls.maxPolarAngle = 1.62;
 controls.minPolarAngle = 0.15;
 controls.autoRotateSpeed = 0.45;
 
-/* 三点光：暖主光（左前上）+ 冷粉轮廓光（右后）+ 低强度环境，负责礼物盒 / 彩球 / 树干等实体 */
-const keyLight = new THREE.DirectionalLight(0xfff0f5, 1.5); keyLight.position.set(-3, 6, 8); scene.add(keyLight);
-const rimLight = new THREE.DirectionalLight(0xff9cc4, .9); rimLight.position.set(4, 5, -6); scene.add(rimLight);
-scene.add(new THREE.HemisphereLight(0x5a2a44, 0x0a0408, .3));
+/* 三点光：暖主光（左前上）+ 主色轮廓光（右后）+ 低强度环境，负责礼物盒 / 彩球 / 树干等实体 */
+const keyLight = new THREE.DirectionalLight(TH.keyLight.hex, 1.5); keyLight.position.set(-3, 6, 8); scene.add(keyLight);
+const rimLight = new THREE.DirectionalLight(TH.rimLight.hex, .9); rimLight.position.set(4, 5, -6); scene.add(rimLight);
+scene.add(new THREE.HemisphereLight(TH.hemiSky.hex, TH.hemiGround.hex, .3));
 
 /* ————— 舞台：背景与地面倒影 ————— */
 
@@ -116,9 +117,9 @@ function makeFlash(color) {
   }));
   s.visible = false; scene.add(s); return s;
 }
-const flashGift = makeFlash(0xffd7e6);
-const flashBurst = makeFlash(0xffc2da);
-const flashHeart = makeFlash(0xffa9cb);
+const flashGift = makeFlash(TH.flashGift.hex);
+const flashBurst = makeFlash(TH.flashBurst.hex);
+const flashHeart = makeFlash(TH.flashHeart.hex);
 function flashAt(sprite, t, peak, pos, alpha = 0.9) {
   sprite.visible = t > 0 && t < 1;
   if (!sprite.visible) return;
@@ -159,12 +160,12 @@ scene.add(ambience.group);
 // 迫使所有受光材质重新编译 shader（实测约 1.3s 的卡顿）。常驻 + intensity 0 即可避免。
 const comet = new THREE.Group(); scene.add(comet);
 const cometCore = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTex, color: 0xfff4ea, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-const cometHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xffbccb, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+const cometHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: TH.cometHalo.hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
 // 横向光条：变形镜头光斑 —— 彗星头是全画面最亮的一点，带出一条细长的水平拉丝（淡淡的，别太“科幻”）
 const cometStreak = new THREE.Sprite(new THREE.SpriteMaterial({ map: streakTexture(), color: 0xffd8c6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
 cometStreak.scale.set(4.6, .34, 1);
 comet.add(cometCore, cometHalo, cometStreak);
-const cometLight = new THREE.PointLight(0xffc4dc, 0, 10);
+const cometLight = new THREE.PointLight(TH.cometLight.hex, 0, 10);
 comet.add(cometLight);
 // 全程一条连续螺旋（解析公式，绝无断点）：起步一圈又大又平，随后逐圈收紧、
 // 快速爬升 —— 正是“回旋后螺旋上升”的观感；镜头跟随抬头，螺旋清晰可读。
@@ -206,7 +207,7 @@ const TRAIL_FRAG = `
   void main(){
     float e = max(1. - abs(vSide), 0.);   // 多重采样的子像素点可能落在棱上，插值略越界；pow 的底数必须非负
     float pulse = pow(max(.5 + .5 * sin(vU * 110. - uTime * 16.), 0.), 8.);   // 沿光带流向彗头的能量脉冲
-    vec3 col = mix(uColor, vec3(1., .95, .98), (1. - vLife) * .5 + pulse * .5);
+    vec3 col = mix(uColor, vec3(${TH.trailCore.glsl}), (1. - vLife) * .5 + pulse * .5);
     gl_FragColor = vec4(col, (pow(e, uSharp) + pulse * e * .6) * vA * uAlpha * uFade);
   }`;
 const trailBandMat = (width, color, alpha, sharp) => new THREE.ShaderMaterial({
@@ -219,8 +220,8 @@ const trailBandMat = (width, color, alpha, sharp) => new THREE.ShaderMaterial({
 });
 const trailMats = [
   trailBandMat(.016, 0xfff6ea, 1, 1.2),   // 暖白细芯（HDR）
-  trailBandMat(.05, 0xff96b8, .45, 2.6),  // 玫瑰辉光
-  trailBandMat(.14, 0xff6f9c, .1, 3.5),   // 宽幅柔雾
+  trailBandMat(.05, TH.trailGlow.hex, .45, 2.6),  // 主色辉光
+  trailBandMat(.14, TH.trailMist.hex, .1, 3.5),   // 宽幅柔雾
 ];
 trailMats[0].uniforms.uColor.value.multiplyScalar(1.9);
 const trailBand = new THREE.Group();
@@ -282,7 +283,7 @@ const trailMat = new THREE.ShaderMaterial({
     void main(){
       float a = starShape(gl_PointCoord * 2. - 1., vSeed * 6.283 + vSeed * vSeed * 19., vPx) * vA;
       if (a < .003) discard;
-      vec3 col = mix(vec3(1., .66, .76), vec3(1., .96, .92), fract(vSeed * .618));   // 玫瑰与暖白
+      vec3 col = mix(vec3(${TH.trailStar.glsl}), vec3(1., .96, .92), fract(vSeed * .618));   // 主色与暖白
       gl_FragColor = vec4(col * 1.3, a);
     }`,
 });
@@ -429,8 +430,25 @@ syncViewport();   // 烟花在场景其余部分之后才建：面向镜头的�
 
 /* ————— UI 与主循环 ————— */
 
+applyCssTheme();   // 界面配色写进 CSS 变量（style.css 里的默认值就是玫瑰粉）
 const editor = createEditor(document.querySelector("#editor"));
 const message = createMessage(document.querySelector("#message"));
+
+/* 配色选择：预设色块 + 自定义色相。选定的配色写进地址（?theme= / ?hue=）后重新开始，其余查询参数原样保留 ——
+   配色是链接的一部分，转发出去的人看到的是同一种颜色 */
+const colorBtn = document.querySelector("#colorButton");
+const palette = createPalette(document.querySelector(".actions"), {
+  themes: THEMES, current: theme, accentAt: createTheme,
+  pick: (id, hue) => { if (id && id === theme.id) togglePalette(false); else location.assign(String(themeUrl(location.href, id, hue))); },
+});
+function togglePalette(open) {
+  colorBtn.setAttribute("aria-expanded", String(palette.toggle(open)));
+}
+colorBtn.addEventListener("click", () => togglePalette());
+addEventListener("pointerdown", e => {   // 点面板和按钮以外的地方收起
+  if (!palette.panel.hidden && !palette.panel.contains(e.target) && !colorBtn.contains(e.target)) togglePalette(false);
+}, { passive: true });
+addEventListener("keydown", e => { if (e.key === "Escape") togglePalette(false); });
 
 let T = 0;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -460,6 +478,28 @@ musicBtn.addEventListener("click", () => {
 });
 music.tryStart();
 window.__noelMusic = music; // 调试用
+
+/* 起始页：先选色再开播。带 ?start / ?t= / ?pause / ?debug 或系统要求减少动态时跳过（调试与截图工作流不变）。
+   场景照常初始化并在 T = 0 待命，起始页盖在上面；开播只是开始推进主时钟 */
+let introActive = !qs.has("start") && !qs.has("t") && !qs.has("pause") && !qs.has("debug") && !reduceMotion;
+const intro = introActive ? createIntro(document.querySelector(".stage"), {
+  themes: THEMES, current: theme, accentAt: createTheme, start: startShow,
+}) : null;
+function startShow(sel) {
+  const sameTheme = sel.id === theme.id && (sel.id !== "custom" || Math.round(sel.hue) === Math.round(theme.hue));
+  if (!sameTheme) {   // 换了配色：新配色在加载时烘进场景，带 start=1 跳过去直接开播，不再回起始页
+    const url = sel.id === "custom" ? themeUrl(location.href, null, sel.hue) : themeUrl(location.href, sel.id);
+    url.searchParams.set("start", "1");
+    location.assign(String(url));
+    return;
+  }
+  // 配色没变：不刷新页面，这次点击就是音乐自动播放需要的用户手势
+  introActive = false;
+  intro.hide();
+  const url = new URL(location.href); url.searchParams.set("start", "1");
+  history.replaceState(null, "", url);   // 之后换色会保留 start=1，不再回起始页
+  music.tryStart();
+}
 
 const clock = new THREE.Clock();
 const tmp = new THREE.Vector3();
@@ -603,7 +643,7 @@ function updateCamera(T) {
 function renderFrame() {
   editor.sync(T);
   message.sync(T);
-  skipBtn.classList.toggle("hidden", paused || !(T > .6 && T < SHOW_END - .3));
+  skipBtn.classList.toggle("hidden", paused || introActive || !(T > .6 && T < SHOW_END - .3));
   replayBtn.classList.toggle("hidden", T < REPLAY_AT);
 
   updateScene(T);
@@ -615,7 +655,7 @@ function animate() {
   requestAnimationFrame(animate);
   const raw = clock.getDelta();
   const dt = Math.min(raw, .25); // 单帧最多推进 250ms，避免切标签后画面瞬移
-  if (!paused) T += dt;
+  if (!paused && !introActive) T += dt;   // 起始页期间主时钟待命，场景停在第 0 帧
   if (perfOn) {
     perf.frames.push([raw * 1000, T]);
     if (perf.frames.length > 2400) perf.frames.shift();
@@ -643,6 +683,7 @@ renderer.getContext().finish();
 if (softwareGPU) {
   renderFrame();
   loading.remove();
+  intro?.show();
   // 先呈现静止的开场画面，等浏览器完成首次合成再启动时间线。
   const revealedAt = performance.now();
   let previousFrame = revealedAt;
@@ -655,7 +696,7 @@ if (softwareGPU) {
     }
   });
 } else {
-  setTimeout(() => loading.classList.add("hidden"), 900);
+  setTimeout(() => { loading.classList.add("hidden"); intro?.show(); }, 900);
   animate();
 }
 
@@ -672,7 +713,7 @@ window.__debugComet = s => { // 调试探针：采样彗星轨迹
   return { x: +v.x.toFixed(2), y: +v.y.toFixed(2), z: +v.z.toFixed(2) };
 };
 if (qs.has("debug")) window.__noel = { // 仅 ?debug 时暴露，供运行中调灯光 / 泛光 / 机位
-  THREE, scene, camera, renderer, post, bloom, controls, gifts, entrance, vortex, pool, perf, fireworks, ambience,
+  THREE, scene, camera, renderer, post, bloom, controls, gifts, entrance, vortex, pool, perf, fireworks, ambience, theme,
   seek: t => { T = t; },
   get T() { return T; },
   free: v => { freeCam = !!v; },

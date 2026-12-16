@@ -17,6 +17,7 @@ NoelGreetings turns a simple Christmas wish into a memorable little surprise. It
 - A fir tree grown from a branch skeleton, dressed in needle particles, glossy baubles, and a satin garland with chase-lit bulbs that light the needles around them
 - A volumetric particle heart with a heartbeat, snowfall, and a mirrored floor
 - Interactive camera controls after the cinematic sequence
+- A colour theme for the whole greeting, chosen before the show starts: the opening screen asks 选一种颜色，开启祝福 with six presets (rose pink, violet, ice blue, pine green, gold, crimson) and a custom hue slider. Picking a colour only previews it on the card; 开启祝福 then starts the show — without a reload when the colour is unchanged (that first click also unlocks the music), or by opening the new colour's URL with `start=1` when it changed. Everything recolours — backdrop, lights, ribbons, needles, the heart, fireworks, and the UI — while the warm accents (gold flecks, champagne highlights, candlelight) stay, so violet reads as violet-and-gold rather than a flat tint. The colour lives in the link you share, and the **颜色** button in the bottom-right corner re-themes and restarts the show at any time
 - Synchronized code typing and a Christmas greeting
 - Optional synthesized *Jingle Bells* music
 - Skip and replay controls
@@ -41,6 +42,7 @@ Open http://localhost:8000.
 
 - Three.js r170 — 3D rendering (vendored locally; no runtime CDN dependency)
 - A custom HDR post pipeline (`src/post.js`) — the scene renders into a half-float target (4× MSAA on desktop GPUs), passes through two bloom layers (a tight glow and a wide, dream-like haze), then soft god rays, a touch of zoom blur, and a final composite with ACES tone mapping, saturation, rose-and-gold split-toning, vignette, film grain, and dithering
+- A role-based colour palette (`src/theme.js`) — every themed colour in the scene (backdrop, key/rim/hemisphere lights, gift palettes, needle and heart ramps, garland, fireworks, snow, textures, UI) is listed once, exactly as it was originally authored. Other themes are derived by rotating the hue in OKLCH, keeping lightness and scaling chroma by how wide the gamut is at that hue (violet and blue can go more vivid than rose; yellow and green need less), with a bisection fallback that pulls chroma back into sRGB. The default theme applies no transform at all, so rose pink is bit-identical to the pre-theme code
 - Custom GLSL shaders — star-dust and needle particles, entrance streaks, the vortex, fireworks, candlelight, the gift's dissolve, satin, bulbs, light beam, snow
 - Procedural geometry and textures — rounded boxes, swept ribbon strips, an extruded heart, and a studio environment map; no external models or image assets
 - Native HTML, CSS, and JavaScript — no framework or build tooling
@@ -61,6 +63,9 @@ Append query parameters to `index.html` to inspect a specific moment:
 - `?debug` — expose the renderer, scene, camera, post pipeline, and a `seek(t)` helper on `window.__noel`
 - `?hq` / `?lq` — force the desktop or the low quality tier; `?hq` also renders at a 1× pixel ratio, so the full-quality frame can be captured on a software renderer
 - `?nomsaa` — turn off MSAA on the desktop tier
+- `?theme=violet` — a colour preset (`rose` is the default; the others are `violet`, `ice`, `pine`, `gold`, `crimson`)
+- `?hue=310` — a custom main hue in OKLCH degrees (0–360), which is what the picker's slider sets. `?theme=` wins if both are given
+- `?start=1` — skip the opening colour screen and play immediately (this is what the start button writes). The opening screen is also skipped by `?t=`, `?pause`, `?debug`, and by `prefers-reduced-motion`, so debugging and screenshots behave exactly as before
 
 With `?debug`, `window.__noel.sample(t)` evaluates the scene state at time `t` without moving the playhead and returns the lid pose, light intensities, glow levels, bloom strength, and the CPU time of that evaluation. `window.__noel.perf.frames` records `[frameMs, T]` for the last 2,400 frames. `window.__noel.post` exposes the post pipeline (`fx` holds the flash, zoom, rays, and light position; `opt.dream` and `opt.fx` toggle the passes), and `entrance` / `vortex` / `fireworks` / `ambience` expose their particle systems. `window.__noel.locked` reports whether the camera choreography is still in control.
 
@@ -72,7 +77,7 @@ End-to-end browser checks run against a real WebGL page through the DevTools pro
 node tests/run-tests.mjs
 ```
 
-The suite checks that the scene starts without script errors, that the camera choreography has not been unlocked during start-up, that the HDR frame buffer contains no NaN or Inf pixels at 144 moments along the timeline (a single unguarded `pow` in a shader is enough to black out an MSAA frame), that the open/close boundaries (2.4 s, 3.7 s, 10.3 s, 12.5 s) and the full 2.2–13.0 s range are continuous, that the lid never overshoots, that identical `T` values produce identical states, that `?t=2.4&pause` matches live playback, and that skip/replay still work. It also checks the complete greeting against the projected tree and the controls at phone, tablet and desktop sizes, including orientation changes. It writes 20 screenshots (17 desktop key frames from the entrance to the fireworks and the greeting, 2 phone, 1 tablet) and per-phase frame timings to `tests/artifacts/` (gitignored).
+The suite checks that the scene starts without script errors, that the camera choreography has not been unlocked during start-up, that the HDR frame buffer contains no NaN or Inf pixels at 144 moments along the timeline (a single unguarded `pow` in a shader is enough to black out an MSAA frame), that the open/close boundaries (2.4 s, 3.7 s, 10.3 s, 12.5 s) and the full 2.2–13.0 s range are continuous, that the lid never overshoots, that identical `T` values produce identical states, that `?t=2.4&pause` matches live playback, and that skip/replay still work. It also checks the complete greeting against the projected tree and the controls at phone, tablet and desktop sizes, including orientation changes, and the colour themes: the default palette is used untransformed, `?theme=violet` and a custom `?hue=` recolour both the scene and the UI with no NaN/Inf anywhere, and the picker opens, applies a preset and a custom hue through the URL, and fits on a phone screen. The opening screen is covered too: with no parameters it appears and parks the timeline, selecting a colour never navigates on its own, an unchanged colour starts without a reload and starts the music, a changed colour opens with `start=1` and plays immediately, re-theming after the show started never returns to the opening screen, and reduced-motion and the debug parameters skip it. It writes 26 screenshots (17 desktop key frames from the entrance to the fireworks and the greeting, 2 phone, 1 tablet, 2 violet key frames, the colour picker on desktop and phone, and the opening colour screen on desktop and phone) and per-phase frame timings to `tests/artifacts/` (gitignored).
 
 Headless Chrome falls back to SwiftShader here, so the absolute frame times are software-renderer numbers, not desktop-GPU numbers. Use them to compare phases or before/after runs; the same report includes the CPU time of `updateScene(t)` so animation-side cost can be separated from rasterization. Set `NOEL_HEADFUL=1` to launch a visible Chrome window with the real GPU; that path uses the full 54,000-particle desktop budget and held 16.7 ms p50 across idle/open/spiral/scatter on the RTX 5070 test machine.
 
@@ -98,7 +103,8 @@ Requirements: Node.js 22+ (global `WebSocket`) and Chrome/Edge. Set `CHROME_PATH
 │   ├── snow.js      # snowfall and background stardust
 │   ├── stage.js     # gradient backdrop and floor reflections
 │   ├── timeline.js  # phase boundaries and typing schedules
-│   ├── ui.js        # code editor and greeting panel
+│   ├── theme.js     # role-based colour palette, OKLCH hue derivation, ?theme= / ?hue=
+│   ├── ui.js        # code editor, greeting panel, colour picker and opening screen
 │   ├── music.js     # synthesized background music
 │   └── style.css
 ├── tests/

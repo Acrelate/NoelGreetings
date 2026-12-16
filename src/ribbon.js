@@ -5,9 +5,10 @@ import * as THREE from "three";
 import { stripGeo, quadGeometry, phaseT, easeInOutSine, smoothstep, flareTexture } from "./lib.js";
 import { envelope } from "./tree.js";
 import { PHASE } from "./timeline.js";
+import { TH } from "./theme.js";
 
 const TAU = Math.PI * 2;
-const WARM = new THREE.Color(1, .84, .74), PINK = new THREE.Color(1, .6, .82);
+const WARM = new THREE.Color(1, .84, .74), PINK = new THREE.Color(...TH.bulb.lin);   // 灯泡的两种色温：暖白与主色
 
 // 中线：贴着树冠表面盘旋而上，带一点起伏（像搭在枝上）。返回等弧长的稠密采样
 export function garlandPath(TREE, n = 520) {
@@ -110,14 +111,14 @@ export function createRibbon({ TREE, pixelRatio, bulbs = 84 }) {
     },
   });
   const key = new THREE.Vector3(-.35, .75, .55).normalize();   // 视空间主光方向（左上前方）
-  const satin = satinMaterial(0xff7aa2, key), satinTwin = satinMaterial(0xff7aa2, key, true);
+  const satin = satinMaterial(TH.satin.hex, key), satinTwin = satinMaterial(TH.satin.hex, key, true);
   const mesh = new THREE.Mesh(geo, satin);
   mesh.renderOrder = 1;   // 先画缎带并写深度：被它挡住的针叶正确剔除，前方的针叶再叠上去
   group.add(mesh);
   const mirror = new THREE.Group();   // 地面倒影用的孪生体（由 stage 挂到镜像组里）
   mirror.add(new THREE.Mesh(geo, satinTwin));
 
-  // 灯泡：沿中线等弧长取点，暖白与粉交替
+  // 灯泡：沿中线等弧长取点，暖白与主色交替
   const n = bulbs, bp = new Float32Array(n * 3), bu = new Float32Array(n), bph = new Float32Array(n), bc = new Float32Array(n * 3);
   const light = [];
   for (let i = 0; i < n; i++) {
@@ -170,8 +171,8 @@ export function createRibbon({ TREE, pixelRatio, bulbs = 84 }) {
   halos.frustumCulled = false; halos.renderOrder = 3; group.add(halos);
 
   // 牵引端：星芒 + 柔光
-  const flare = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTexture(), color: 0xfff0f6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
-  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTexture(), color: 0xff9cc6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, rotation: .6 }));
+  const flare = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTexture(), color: TH.flareCore.hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTexture(), color: TH.garlandGlow.hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, rotation: .6 }));
   group.add(flare, glow);
 
   const head = new THREE.Vector3();

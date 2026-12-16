@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { createRng, quadGeometry, GLSL_BILLBOARD, GLSL_STAR, GLSL_STREAK_FRAG } from "./lib.js";
 import { PHASE } from "./timeline.js";
+import { TH } from "./theme.js";
 
 const TAU = Math.PI * 2;
 const RISE = 1.05;   // 升空时长（秒）
@@ -20,9 +21,9 @@ const PATTERNS = {
 };
 // 六个槽位轮转：每个槽位一种花型、一套固定几何，按各自的节奏反复升空
 const SLOTS = [
-  { pattern: "heart",  a: [1, .56, .70], b: [1, .88, .92] },   // 玫瑰爱心
+  { pattern: "heart",  a: TH.fwHeartA.lin, b: TH.fwHeartB.lin },   // 主色爱心
   { pattern: "willow", a: [1, .74, .34], b: [1, .92, .66] },   // 金色垂柳
-  { pattern: "peony",  a: [1, .50, .66], b: [1, .93, .91] },   // 玫瑰牡丹
+  { pattern: "peony",  a: TH.fwRoseA.lin, b: TH.fwRoseB.lin },    // 主色牡丹
   { pattern: "ring",   a: [1, .95, .86], b: [1, .80, .70] },   // 暖白光环
   { pattern: "willow", a: [1, .80, .46], b: [1, .95, .78] },
   { pattern: "peony",  a: [1, .62, .50], b: [1, .92, .82] },   // 蜜桃牡丹

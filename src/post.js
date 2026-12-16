@@ -7,6 +7,7 @@
 import * as THREE from "three";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
+import { TH } from "./theme.js";
 
 const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`;
 
@@ -80,9 +81,9 @@ const OUTPUT = `
     #include <tonemapping_fragment>
     vec3 s = toSRGB(max(gl_FragColor.rgb, 0.));
     float l = dot(s, vec3(.2126, .7152, .0722));
-    s = mix(vec3(l), s, uSat);                                   // 饱和度：把被 ACES 冲淡的高光拉回粉色
+    s = mix(vec3(l), s, uSat);                                   // 饱和度：把被 ACES 冲淡的高光拉回主色
     s = (s - .5) * uContrast + .5;                               // 对比度
-    s *= mix(vec3(1.02, .975, .985), vec3(1.06, 1.005, .925), smoothstep(.1, .85, l));   // 分离色调：暗部是沉下来的暖玫瑰，亮部偏奶油金 —— 烛光下的暖调
+    s *= mix(vec3(${TH.toneShadow.glsl}), vec3(1.06, 1.005, .925), smoothstep(.1, .85, l));   // 分离色调：暗部沉下去、带一点主色，亮部偏奶油金 —— 烛光下的暖调
     float v = smoothstep(1.05, .3, length(c * vec2(1., .8)));
     s *= 1. - uVignette * (1. - v);
     s += (hash(uv * uRes + fract(uTime * 7.) * 311.) - .5) * uGrain * (1. - .7 * l);   // 颗粒：亮部少、暗部多
@@ -117,7 +118,7 @@ export function createPost(renderer, scene, camera, { lowEnd = false, msaa = !lo
     tScene: { value: sceneRT.texture }, tStreak: { value: null }, tRays: { value: null }, uRes: { value: new THREE.Vector2(1, 1) },
     uStreak: { value: 0 }, uRays: { value: 0 }, uFlash: { value: 0 }, uZoom: { value: 0 }, uTime: { value: 0 },
     uCA: { value: lowEnd ? 0 : GRADING.ca }, uGrain: { value: GRADING.grain }, uSat: { value: GRADING.sat }, uContrast: { value: GRADING.contrast }, uVignette: { value: GRADING.vignette },
-    uFlashColor: { value: new THREE.Color(1, .72, .78) }, uRayTint: { value: new THREE.Color(1, .86, .76) }, uStreakTint: { value: new THREE.Color(1, .86, .76) },
+    uFlashColor: { value: new THREE.Color(...TH.flashColor.lin) }, uRayTint: { value: new THREE.Color(1, .86, .76) }, uStreakTint: { value: new THREE.Color(1, .86, .76) },
   });
 
   // 每帧由 updateScene 写入；render() 把它们搬进 uniform

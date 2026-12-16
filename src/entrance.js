@@ -7,6 +7,7 @@ import {
   burstTexture, ringTexture, raysTexture, GLSL_BILLBOARD, GLSL_STAR, GLSL_STREAK_FRAG,
 } from "./lib.js";
 import { PHASE } from "./timeline.js";
+import { TH } from "./theme.js";
 
 export const ARRIVE = .98;   // 星尘撞盒（闪光）的时刻
 const TAU = Math.PI * 2;
@@ -114,7 +115,7 @@ export function createEntrance({ hero, dissolve, tier = 1 }) {
     const arrive = 1.04 - .46 * Math.pow(rng(), 1.6), flight = Math.min(rng.range(.42, .8), arrive - .02);
     const big = rng() < .06;
     seed.set([arrive - flight, flight, rng(), big ? rng.range(.1, .16) : rng.range(.028, .075)], i * 4);
-    const roll = rng(), col = roll < .12 ? [1, .72, .38] : roll < .45 ? [1, .95, .97] : [1, .68, .82];   // 金 / 白 / 粉
+    const roll = rng(), col = roll < .12 ? [1, .72, .38] : roll < .45 ? [1, .95, .97] : TH.streak.lin;   // 金 / 白 / 主色
     color.set(col, i3);
   }
   const assembleMat = new THREE.ShaderMaterial({
@@ -128,10 +129,10 @@ export function createEntrance({ hero, dissolve, tier = 1 }) {
 
   /* 星光绽放、涟漪、圣光 */
   const burst = sprite(burstTexture(), 0xfff1e2); burst.position.copy(origin); group.add(burst);
-  const wave = sprite(ringTexture(), 0xffc4d0); wave.position.copy(origin); group.add(wave);
+  const wave = sprite(ringTexture(), TH.wave.hex); wave.position.copy(origin); group.add(wave);
   const floorWave = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: ringTexture(), color: 0xffb9aa, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
   floorWave.rotation.x = -Math.PI / 2; floorWave.position.set(origin.x, .02, origin.z); floorWave.visible = false; group.add(floorWave);
-  const rays = sprite(raysTexture(), 0xffb4c0); rays.material.depthTest = true;   // 圣光在礼物背后，被盒身遮挡
+  const rays = sprite(raysTexture(), TH.rays.hex); rays.material.depthTest = true;   // 圣光在礼物背后，被盒身遮挡
   rays.position.set(origin.x, .75, origin.z); rays.scale.setScalar(6.4); rays.visible = false; group.add(rays);
 
   function update(T) {

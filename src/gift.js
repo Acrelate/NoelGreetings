@@ -5,14 +5,16 @@ import * as THREE from "three";
 import { roundedBox, stripGeo, mergeGeos, clamp01, phaseT, easeInOutCubic, easeInOutSine, easeOutBack, smoothstep, createRng, addDissolve } from "./lib.js";
 import { PHASE } from "./timeline.js";
 import { ARRIVE } from "./entrance.js";
+import { TH } from "./theme.js";
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const X = V(1, 0, 0), Y = V(0, 1, 0), Z = V(0, 0, 1);
 
+// 盒身与缎带的配色：主色取自 theme.js，香槟金缎带是暖色点缀、不随主题变
 export const PALETTES = {
-  rose:  { box: 0xf6e6ec, ribbon: 0xff6fa5, metal: 0 },      // 珍珠白盒 + 玫瑰粉缎带
-  blush: { box: 0xf1bfd2, ribbon: 0xfff1f6, metal: 0 },      // 粉盒 + 珍珠白缎带
-  noir:  { box: 0x5a1030, ribbon: 0xf4c79a, metal: .55 },    // 酒红盒 + 香槟金缎带
+  rose:  { box: TH.heroBox.hex, ribbon: TH.heroRibbon.hex, metal: 0 },      // 珍珠白盒 + 主色缎带
+  blush: { box: TH.blushBox.hex, ribbon: TH.blushRibbon.hex, metal: 0 },     // 浅主色盒 + 珍珠白缎带
+  noir:  { box: TH.wineBox.hex, ribbon: 0xf4c79a, metal: .55 },              // 深色盒 + 香槟金缎带
 };
 
 export function giftMaterials({ box, ribbon, metal = 0 }) {
@@ -20,10 +22,10 @@ export function giftMaterials({ box, ribbon, metal = 0 }) {
     // 珠光漆面：清漆高光 + 掠射角的彩虹薄膜（iridescence），盒身像陶瓷 / 贝母
     box: new THREE.MeshPhysicalMaterial({
       color: box, roughness: .24, metalness: 0, clearcoat: 1, clearcoatRoughness: .1, envMapIntensity: 1.3,
-      sheen: .5, sheenColor: 0xffc9dc, sheenRoughness: .7, iridescence: .38, iridescenceIOR: 1.3, iridescenceThicknessRange: [120, 400],
+      sheen: .5, sheenColor: TH.boxSheen.hex, sheenRoughness: .7, iridescence: .38, iridescenceIOR: 1.3, iridescenceThicknessRange: [120, 400],
     }),
     ribbon: new THREE.MeshPhysicalMaterial({
-      color: ribbon, roughness: .42, metalness: metal, sheen: 1, sheenColor: 0xffe6ef, sheenRoughness: .32,
+      color: ribbon, roughness: .42, metalness: metal, sheen: 1, sheenColor: TH.ribbonSheen.hex, sheenRoughness: .32,
       clearcoat: .3, clearcoatRoughness: .35, side: THREE.DoubleSide,
     }),
   };
@@ -133,7 +135,7 @@ export function createGifts(softTex, pixelRatio = 1) {
   // 星尘凝形：主礼物的两种材质带“显形”注入，uniform 由入场特效按 T 写入（倒影克隆共用同一组）
   const dissolve = {
     uDissolve: { value: 1 }, uSweep: { value: 10 }, uDissolveY0: { value: 0 }, uDissolveH: { value: 1.25 },
-    uGlowColor: { value: new THREE.Color(1, .5, .82).multiplyScalar(1.6) },
+    uGlowColor: { value: new THREE.Color(...TH.dissolveGlow.lin).multiplyScalar(1.6) },
   };
   const heroMats = giftMaterials(PALETTES.rose);
   addDissolve(heroMats.box, dissolve); addDissolve(heroMats.ribbon, dissolve);
@@ -142,10 +144,10 @@ export function createGifts(softTex, pixelRatio = 1) {
   root.add(hero.group);
 
   // 盒内：一汪光 + 点光。盖子一开，光从这里涌出去
-  const innerGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: 0xffd6e6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const innerGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: TH.innerGlow.hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
   innerGlow.position.y = .42; innerGlow.scale.set(1.5, 1, 1); hero.group.add(innerGlow);
-  const light = new THREE.PointLight(0xffb6cf, 0, 7); light.position.y = .55; hero.group.add(light);
-  const bowLight = new THREE.PointLight(0xffd0e0, 0, 5); bowLight.position.set(-.5, 2.1, 1.2); hero.group.add(bowLight);
+  const light = new THREE.PointLight(TH.giftLight.hex, 0, 7); light.position.y = .55; hero.group.add(light);
+  const bowLight = new THREE.PointLight(TH.bowLight.hex, 0, 5); bowLight.position.set(-.5, 2.1, 1.2); hero.group.add(bowLight);
 
   // 开盖后的光柱：正对视线处最亮、越往上越淡
   const beamMat = new THREE.ShaderMaterial({
@@ -157,7 +159,7 @@ export function createGifts(softTex, pixelRatio = 1) {
       void main(){
         float facing = pow(abs(dot(normalize(vN), normalize(vV))), 1.8);
         float fade = pow(max(1. - vUv.y, 0.), 1.5) * smoothstep(0., .08, vUv.y);   // 底数夹紧：棱上的子像素插值可能略越界，pow 负数会得到 NaN
-        gl_FragColor = vec4(vec3(1., .45, .76) * 1.5, facing * fade * uOp);
+        gl_FragColor = vec4(vec3(${TH.beam.glsl}) * 1.5, facing * fade * uOp);
       }`,
   });
   const BEAM_H = 3.8;
@@ -192,7 +194,7 @@ export function createGifts(softTex, pixelRatio = 1) {
         float d = length(gl_PointCoord * 2. - 1.);
         float a = pow(max(0., 1. - d), 2.2) * vA;
         if (a < .003) discard;
-        gl_FragColor = vec4(vec3(1., .86, .94) * 1.5, a);
+        gl_FragColor = vec4(vec3(${TH.spark.glsl}) * 1.5, a);
       }`,
   });
   const sparks = new THREE.Points(sparkGeo, sparkMat);
@@ -203,11 +205,11 @@ export function createGifts(softTex, pixelRatio = 1) {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
     s.scale.set(scale, scale, 1); return s;
   };
-  const halo = sprite(0xff9ec2, 4.8); halo.position.y = .5; hero.group.add(halo);
-  const haloCore = sprite(0xfff1f6, 2.1); haloCore.position.y = .55; hero.group.add(haloCore);
-  const groundGlow = new THREE.Mesh(new THREE.PlaneGeometry(13, 13), new THREE.MeshBasicMaterial({ map: softTex, color: 0xff8fb4, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const halo = sprite(TH.halo.hex, 4.8); halo.position.y = .5; hero.group.add(halo);
+  const haloCore = sprite(TH.pearl.hex, 2.1); haloCore.position.y = .55; hero.group.add(haloCore);
+  const groundGlow = new THREE.Mesh(new THREE.PlaneGeometry(13, 13), new THREE.MeshBasicMaterial({ map: softTex, color: TH.groundGlow.hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
   groundGlow.rotation.x = -Math.PI / 2; groundGlow.position.y = .012; root.add(groundGlow);
-  const ringWave = new THREE.Mesh(new THREE.RingGeometry(.94, 1, 96), new THREE.MeshBasicMaterial({ color: 0xffa1c2, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+  const ringWave = new THREE.Mesh(new THREE.RingGeometry(.94, 1, 96), new THREE.MeshBasicMaterial({ color: TH.ringWave.hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
   ringWave.rotation.x = -Math.PI / 2; ringWave.position.y = .02; root.add(ringWave);
 
   // 树下的两只小礼物

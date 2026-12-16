@@ -7,8 +7,10 @@
 import * as THREE from "three";
 import { createRng, clamp01, easeOutBack, smoothstep, ringTexture, GLSL_STAR } from "./lib.js";
 import { PHASE } from "./timeline.js";
+import { TH } from "./theme.js";
 
 const TAU = Math.PI * 2;
+const NEEDLE = { deep: TH.needleDeep.lin, pale: TH.needlePale.lin, star: TH.starPoint.lin, frost: TH.frostPoint.lin };   // 针叶各色的端点
 
 // 树冠半径随高度（f：0 树冠底部 → 1 树尖）。指数 < 1 让轮廓略微外鼓，更像冷杉
 export const envelope = (TREE, f) => TREE.r * Math.pow(Math.max(0, 1 - f), .9);
@@ -82,7 +84,7 @@ export function treeTargets(count, TREE, { seed = 1225, avoid = [] } = {}) {
       const a = rng() * TAU, r = .8 + Math.pow(rng(), 1.6) * 3;
       pos[i3] = Math.cos(a) * r; pos[i3 + 1] = .02 + rng() * .1; pos[i3 + 2] = cz + Math.sin(a) * r * .92;
       if (blocked(pos[i3], pos[i3 + 1], pos[i3 + 2])) { pos[i3 + 1] = -5; }   // 礼物底下不放，沉到地面之下
-      col[i3] = 1; col[i3 + 1] = .82; col[i3 + 2] = .9; dir[i3] = 1;
+      col.set(TH.treeDust.lin, i3); dir[i3] = 1;
       size[i] = rng.range(.028, .05); kind[i] = 1; delay[i] = rng() * .08;
       funnel[i3] = r; funnel[i3 + 1] = .05 + rng() * .15; funnel[i3 + 2] = rng() * TAU;
       continue;
@@ -115,19 +117,20 @@ export function treeTargets(count, TREE, { seed = 1225, avoid = [] } = {}) {
     delay[i] = f * .88 + rng() * .12;
     funnel[i3] = envelope(TREE, f) * (.3 + .75 * rng()); funnel[i3 + 1] = y + rng.gauss() * .25; funnel[i3 + 2] = rng() * TAU;
 
-    // 配色：内膛深玫红，只有外层被点亮；外圈针尖结霜泛白。再掺霜点、星芒与金色闪片
+    // 配色：内膛是深的主色，只有外层被点亮；外圈针尖结霜泛白。再掺霜点、星芒与金色闪片
     const rho = Math.hypot(bx, bz - cz) / Math.max(envelope(TREE, (y - TREE.y0) / TREE.h), .05);
     const shade = .08 + .92 * Math.pow(smoothstep(.08, 1, rho), 1.4), m = rng();   // 内膛很暗，只有外层被点亮
-    let cr = 1, cg = .18 + .45 * m, cb = .4 + .34 * m;
+    const { deep, pale, star, frost: frostPt } = NEEDLE;
+    let cr = lerp(deep[0], pale[0], m), cg = lerp(deep[1], pale[1], m), cb = lerp(deep[2], pale[2], m);
     const frost = rho > .7 ? rng() * (rho - .7) * 2.6 : 0;
     cr = lerp(cr, 1, frost); cg = lerp(cg, .97, frost); cb = lerp(cb, .99, frost);
     const roll = rng();
     if (roll < .03) {
-      kind[i] = 2; size[i] = rng.range(.1, .17); cr = 1; cg = .9; cb = .95;
+      kind[i] = 2; size[i] = rng.range(.1, .17); [cr, cg, cb] = star;
     } else if (roll < .065) {
       kind[i] = 3; size[i] = rng.range(.03, .055); cr = 1; cg = .72; cb = .3;   // 金色闪片
     } else if (roll < .17) {
-      kind[i] = 1; size[i] = rng.range(.03, .056); const w = .8 + rng() * .2; cr = 1; cg = .84 * w; cb = .9 * w;
+      kind[i] = 1; size[i] = rng.range(.03, .056); const w = .8 + rng() * .2; cr = frostPt[0]; cg = frostPt[1] * w; cb = frostPt[2] * w;
     }
     col[i3] = cr * shade; col[i3 + 1] = cg * shade; col[i3 + 2] = cb * shade;
   }
@@ -187,16 +190,16 @@ export function needleMaterial({ bulbs, pixelRatio, mirror = false, end, treeZ =
         vStretch = clamp(sl / vl, 0., 1.);
         float tw = .42 + .33 * sin(uTime * (1.2 + fract(aSeed) * 1.8) + aSeed * 13.7);
         float pulse = pow(max(0., sin(uTime * (.7 + fract(aSeed * .37) * .9) + aSeed * 5.1)), 10.);
-        // 灯串照明：越靠近灯泡越亮，暖白与粉两种色温交替
+        // 灯串照明：越靠近灯泡越亮，暖白与主色两种色温交替
         vec3 tint = vec3(0.);
         if (uRibbonLit && aKind < 1.5) {
           for (int i = 0; i < NB; i++) {
             vec3 d = uBulb[i].xyz - p;
-            tint += mix(vec3(1., .84, .74), vec3(1., .6, .82), step(.5, fract(float(i) * .618))) * (uBulb[i].w / (1. + dot(d, d) * 70.));
+            tint += mix(vec3(1., .84, .74), vec3(${TH.bulb.glsl}), step(.5, fract(float(i) * .618))) * (uBulb[i].w / (1. + dot(d, d) * 70.));
           }
         }
-        // 星尘形态：暖白 / 浅粉两色的柔圆亮点；绽放的一瞬间（uBurstGlow）整体泛一下金色
-        vec3 dustC = (mix(vec3(1., .95, .93), vec3(1., .66, .74), step(.55, fract(aSeed * .37))) * (.5 + .6 * (tw + pulse * 1.3)) + vec3(1., .84, .58) * uBurstGlow * 1.2) * uFade;
+        // 星尘形态：暖白 / 浅主色两色的柔圆亮点；绽放的一瞬间（uBurstGlow）整体泛一下金色
+        vec3 dustC = (mix(vec3(1., .95, .93), vec3(${TH.dustStar.glsl}), step(.55, fract(aSeed * .37))) * (.5 + .6 * (tw + pulse * 1.3)) + vec3(1., .84, .58) * uBurstGlow * 1.2) * uFade;
         float dustA = (tw + pulse * 1.3) * uFade * .5, dustS = aSize * .7 + .015;   // 星尘别叠成死白：密度靠结构，不靠亮度
         // 树形态：按种类分形
         vec3 c = aColor; float a, sz;
@@ -211,7 +214,7 @@ export function needleMaterial({ bulbs, pixelRatio, mirror = false, end, treeZ =
         }
         // 生长前沿：正在落位的粒子发亮、变大 —— 一圈上升的光环
         float front = k > 0. && k < 1. ? 1. - abs(k * 2. - 1.) : 0.;
-        c += vec3(1., .8, .92) * front * .55; a = mix(a, .62, front * .6); sz *= 1. + front * .5;
+        c += vec3(${TH.front.glsl}) * front * .55; a = mix(a, .62, front * .6); sz *= 1. + front * .5;
         // 贴近镜头的粒子淡出并限制尺寸：镜头钻进树冠时不会糊成一大片白
         float dist = max(-mv.z, .1), pxSize = mix(dustS, sz, k) * uScale * uPx / dist;
         vC = mix(dustC, c, k); vA = mix(dustA, a, k) * smoothstep(.9, 2.8, dist) * min(1., 22. * uPx / pxSize); vK = k; vKind = aKind;
@@ -268,7 +271,7 @@ function wireMaterial() {
       varying float vA;
       void main(){
         if (vA < .003) discard;
-        gl_FragColor = vec4(vec3(1., .8, .94) * 1.8, vA * .6);
+        gl_FragColor = vec4(vec3(${TH.wire.glsl}) * 1.8, vA * .6);
       }`,
   });
 }
@@ -296,9 +299,9 @@ function wireGeometry(segs, TREE) {
 /* ————— 树干与彩球 ————— */
 
 const BAUBLE_MATS = [
-  { color: 0xf6b4c8, metalness: 1, roughness: .14 },                                   // 玫金
-  { color: 0xfff5f9, metalness: .1, roughness: .1, clearcoat: 1, sheen: 1, sheenColor: 0xffc9dd }, // 珠光
-  { color: 0xe0166e, metalness: .25, roughness: .06, clearcoat: 1 },                    // 宝红
+  { color: TH.baubleMetal.hex, metalness: 1, roughness: .14 },                                   // 主色金属
+  { color: TH.baublePearl.hex, metalness: .1, roughness: .1, clearcoat: 1, sheen: 1, sheenColor: TH.baubleSheen.hex }, // 珠光
+  { color: TH.baubleJewel.hex, metalness: .25, roughness: .06, clearcoat: 1 },                    // 宝石色
 ];
 
 // segs：枝条骨架（成树时画成光线骨架）
@@ -324,14 +327,14 @@ export function createTree(TREE, anchors, segs, seed = 9) {
       void main(){
         float facing = abs(dot(normalize(vN), normalize(vV)));
         float a = pow(max(facing, 0.), 1.8) * pow(max(1. - vY, 0.), 1.1) * uPower;
-        gl_FragColor = vec4(vec3(1., .3, .62) * 1.1, a);
+        gl_FragColor = vec4(vec3(${TH.treeGlow.glsl}) * 1.1, a);
       }`,
   });
   const glow = new THREE.Mesh(new THREE.ConeGeometry(TREE.r * .72, TREE.h * .94, 48, 1, true), glowMat);
   glow.position.set(0, TREE.y0 + TREE.h * .47, TREE.z); glow.visible = false; glow.renderOrder = 1; group.add(glow);
 
   // 生长环：随前沿上升的一圈柔光
-  const front = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: ringTexture(), color: 0xff9cc6, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial({ map: ringTexture(), color: TH.growthRing.hex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
   front.rotation.x = -Math.PI / 2; front.visible = false; front.renderOrder = 3; group.add(front);
 
   // 彩球：从挂点里挑一批彼此留有间距的，按材质分组做实例化
@@ -378,7 +381,7 @@ export function createTree(TREE, anchors, segs, seed = 9) {
       void main(){
         float a = starShape(gl_PointCoord * 2. - 1., .78, vPx) * vA;
         if (a < .003) discard;
-        gl_FragColor = vec4(vec3(1., .93, .97) * 1.6, a);
+        gl_FragColor = vec4(vec3(${TH.glint.glsl}) * 1.6, a);
       }`,
   });
   const glints = new THREE.Points(glintGeo, glintMat);
