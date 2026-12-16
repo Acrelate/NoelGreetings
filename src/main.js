@@ -169,12 +169,13 @@ const cometLight = new THREE.PointLight(TH.cometLight.hex, 0, 10);
 comet.add(cometLight);
 // 全程一条连续螺旋（解析公式，绝无断点）：起步一圈又大又平，随后逐圈收紧、
 // 快速爬升 —— 正是“回旋后螺旋上升”的观感；镜头跟随抬头，螺旋清晰可读。
+// 最后 14% 半径再收进圆心：彗星头滑到顶部圆环的圆心，而不是停在环上
 const SPIRAL = { a0: Math.PI * 1.5, turns: 3.1, r0: 4.3, r1: .8, y0: 1.15, y1: 7.95 };
 const COMET_START = PHASE.spiral.start - .05;
 function cometPos(s, out) {
   const t = clamp01(s);
   const a = SPIRAL.a0 + easeInOutCubic(t) * SPIRAL.turns * Math.PI * 2;
-  const r = SPIRAL.r0 + (SPIRAL.r1 - SPIRAL.r0) * smoothstep(.16, .7, t);
+  const r = (SPIRAL.r0 + (SPIRAL.r1 - SPIRAL.r0) * smoothstep(.16, .7, t)) * (1 - .94 * smoothstep(.86, 1, t));
   const y = SPIRAL.y0 + (SPIRAL.y1 - SPIRAL.y0) * smoothstep(.1, .95, t);
   out.set(Math.cos(a) * r, y, TREE.z + Math.sin(a) * r * .82);
   out.lerp(GIFT_TOP, 1 - smoothstep(0, .09, t)); // 起飞瞬间从礼物口自然拉出

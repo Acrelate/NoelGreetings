@@ -46,7 +46,8 @@ function starColors(rng, n, gold = .3) {
 
 /* ————— 星轨螺旋 ————— */
 
-// 绕树轴盘旋上升的漏斗：包络与彗星螺旋一致（见 main.js 的 cometPos），彗星是它的“带头星”
+// 绕树轴盘旋上升的漏斗：包络与彗星螺旋一致（见 main.js 的 cometPos），彗星是它的“带头星”。
+// 顶部留成一圈细环（六条螺旋收拢），彗星头则在最后一段滑进环的圆心 —— 两边有意分道，见 cometPos 的收拢
 const T_B = (PHASE.scatter.start - PHASE.spiral.start).toFixed(2);   // 绽放时刻（相对螺旋起点）
 const TORNADO_VERT = `
   uniform float uGrow, uRush, uA0, uTurns; uniform vec3 uAxis;
