@@ -121,6 +121,10 @@ Requirements: Node.js 22+ (global `WebSocket`) and Chrome/Edge. Set `CHROME_PATH
 
 The repository was previously used for an organization demo. The current project replaces that demo with NoelGreetings; the earlier commits remain available in the Git history.
 
+## 致谢与社区
+
+- [LINUX DO](https://linux.do/) — 新的理想型社区。
+
 ## License
 
 The project is released under the MIT License. The vendored Three.js engine and addons are also MIT-licensed; see [vendor/THREE-LICENSE](vendor/THREE-LICENSE) for the upstream notice.
