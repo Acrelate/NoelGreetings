@@ -19,9 +19,26 @@ const SCORE = [
   [79, 1.5], [79, .5], [77, 1], [74, 1], [72, 3], [null, 5],
 ];
 
+// 《平安夜》乐谱（[midi, 拍数]，3/4 拍）移植自 webgl-christmas-tree 的 TUNE_DEFS[2]
+// （PolyForm Noncommercial）。上游按 C 大调记谱、播放时移调 +2 至 D 大调，这里沿用。
+const SILENT_NIGHT = [
+  [67, 1.5], [69, 0.5], [67, 1], [64, 2], [67, 1.5], [69, 0.5], [67, 1], [64, 2],
+  [74, 1.5], [74, 0.5], [71, 1], [72, 2], [72, 1.5], [72, 0.5], [67, 1], [69, 1.5],
+  [69, 0.5], [72, 1], [71, 1.5], [69, 0.5], [67, 1], [64, 2],
+  [74, 1.5], [74, 0.5], [77, 1], [74, 1.5], [71, 0.5], [67, 1],
+  [72, 1], [76, 1], [72, 1], [67, 1], [64, 1], [67, 1], [65, 1], [62, 1], [60, 3],
+];
+
+// 曲目表：0 铃儿响叮当（本项目原谱）/ 1 平安夜（上游移植谱）
+const TUNES = [
+  { name: "铃儿响叮当", beat: BEAT, transpose: 0, notes: SCORE },
+  { name: "平安夜", beat: 60 / 78, transpose: 2, notes: SILENT_NIGHT },
+];
+
 export function createMusic() {
   let ctx = null, master = null, timer = 0;
   let wanted = false, playing = false;
+  let tuneIdx = 0, streamDst = null;
 
   function ensure() {
     if (ctx) return;
@@ -55,12 +72,28 @@ export function createMusic() {
 
   function scheduleLoop() {
     if (!playing) return;
+    const tune = TUNES[tuneIdx];
     let t = ctx.currentTime + .1;
-    for (const [midi, beats] of SCORE) {
-      if (midi !== null) bell(midi, t, beats * BEAT);
-      t += beats * BEAT;
+    for (const [midi, beats] of tune.notes) {
+      if (midi !== null) bell(midi + tune.transpose, t, beats * tune.beat);
+      t += beats * tune.beat;
     }
     timer = setTimeout(scheduleLoop, Math.max((t - ctx.currentTime) * 1000 - 500, 500));
+  }
+
+  // 换曲：正在播放时以新谱从头重启循环
+  function setTune(i) {
+    tuneIdx = Math.max(0, Math.min(TUNES.length - 1, i | 0));
+    if (playing) { clearTimeout(timer); scheduleLoop(); }
+    return tuneIdx;
+  }
+
+  // 录制短片用：把主输出接入一个 MediaStreamDestination，作为 MediaRecorder 的音轨
+  function streamDest() {
+    ensure();
+    if (!streamDst) streamDst = ctx.createMediaStreamDestination();
+    if (!streamDst.connected) { master.connect(streamDst); streamDst.connected = true; }
+    return streamDst;
   }
 
   function tryStart() {
@@ -96,7 +129,9 @@ export function createMusic() {
   }, { passive: true });
 
   return {
-    tryStart, toggle, stop, chime,
+    tryStart, toggle, stop, chime, setTune, streamDest,
     get playing() { return playing; },
+    get tune() { return tuneIdx; },
+    get tuneName() { return TUNES[tuneIdx].name; },
   };
 }

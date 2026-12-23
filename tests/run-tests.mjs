@@ -853,6 +853,38 @@ async function main() {
     check("时光引擎流程无脚本错误", cdpG2.errors.length === 0, cdpG2.errors.join(" | "));
     check("默认文案流程无脚本错误", cdpG2.errors.length === 0, cdpG2.errors.join(" | "));
 
+    /* ————— 短片 · 音乐盒 · 运行时降档 ————— */
+    console.log("\n[短片] 录制器 · 音乐盒换曲 · dpr 探针");
+    const tuneInfo = await evaluate(cdpG2, `(() => {
+      const m = window.__noelMusic;
+      const names = [];
+      m.setTune(1); names.push(m.tuneName);
+      m.setTune(99); names.push(m.tuneName);   // 越界夹取到最后一首
+      m.setTune(0); names.push(m.tuneName);
+      return { names, playing: m.playing };
+    })()`);
+    check("音乐盒换曲：平安夜可用、越界夹取", tuneInfo.names[0] === "平安夜" && tuneInfo.names[1] === "平安夜" && tuneInfo.names[2] === "铃儿响叮当", JSON.stringify(tuneInfo));
+    const dprVal = await evaluate(cdpG2, "window.__noel.dpr");
+    check("运行时像素比探针暴露（__noel.dpr）", typeof dprVal === "number" && dprVal > 0 && dprVal <= 1.75, `dpr=${dprVal}`);
+    // 短片：按钮解锁后出现 → 弹层打开 → 开始拍摄（守卫或真录）→ 提前关闭不报错
+    await evaluate(cdpG2, "window.__noel.seek(24)");
+    const clipBtnOn = await waitUntil(cdpG2, "!document.querySelector('#clipButton').classList.contains('hidden')", 8000);
+    await evaluate(cdpG2, "document.querySelector('#clipButton').click()");
+    const clipShown = await waitUntil(cdpG2, "document.querySelector('.clip-modal').classList.contains('show')", 6000);
+    check("「短片」按钮出现且点击后弹层打开", clipBtnOn && clipShown, `btn=${clipBtnOn} modal=${clipShown}`);
+    {
+      const { data } = await cdpG2.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(resolve(ARTIFACTS, "clip-modal.png"), Buffer.from(data, "base64"));
+    }
+    await evaluate(cdpG2, "document.querySelector('.clip-acts [data-act=\"start\"]').click()");
+    await sleep(1500);
+    const recState = await evaluate(cdpG2, `({ rec: document.querySelector('.clip-rec').classList.contains('on'),
+      tip: document.querySelector('.clip-tip').textContent })`);
+    await evaluate(cdpG2, "document.querySelector('.clip-close').click()");
+    const clipClosed = await waitUntil(cdpG2, "!document.querySelector('.clip-modal').classList.contains('show')", 6000);
+    check("开始拍摄进入录制或给出能力提示，提前关闭无错", clipClosed && (recState.rec || recState.tip.length > 0), JSON.stringify(recState));
+    check("短片/音乐盒流程无脚本错误", cdpG2.errors.length === 0, cdpG2.errors.join(" | "));
+
     /* ————— 12. 互动烟花 ————— */
     console.log("\n[互动] 点击屏幕放烟花");
     const { cdp: cdpT } = await openTarget(cdpPort, base + "?debug&start=1");

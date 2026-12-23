@@ -96,7 +96,8 @@ const GRADING = { sat: 1.13, contrast: 1.02, vignette: .46, ca: .006, grain: .02
 
 export function createPost(renderer, scene, camera, { lowEnd = false, msaa = !lowEnd } = {}) {
   const quad = new FullScreenQuad(null);
-  const size = renderer.getSize(new THREE.Vector2()), px = renderer.getPixelRatio();
+  const size = renderer.getSize(new THREE.Vector2());
+  let px = renderer.getPixelRatio();   // 可在运行时调低（帧耗偏高的自动降档）
   const sceneRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: msaa ? 4 : 0 });
   // 运行时开关（调试 / 分档用）
   const opt = { dream: !lowEnd, fx: !lowEnd };
@@ -144,6 +145,9 @@ export function createPost(renderer, scene, camera, { lowEnd = false, msaa = !lo
     out.uniforms.uRes.value.set(W, H);
   }
 
+  // 运行时降档：帧耗持续偏高时连同 renderer 一起调低内部分辨率
+  function setPixelRatio(r) { px = r; setSize(size.x, size.y); }
+
   function run(material, target) {
     quad.material = material;
     renderer.setRenderTarget(target);
@@ -183,5 +187,5 @@ export function createPost(renderer, scene, camera, { lowEnd = false, msaa = !lo
   }
 
   setSize(size.x, size.y);
-  return { bloom, dream, fx, opt, render, setSize, sceneRT, uniforms: out.uniforms, output: out };
+  return { bloom, dream, fx, opt, render, setSize, setPixelRatio, sceneRT, uniforms: out.uniforms, output: out };
 }

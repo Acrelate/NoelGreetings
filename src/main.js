@@ -8,6 +8,7 @@ import {
 import { PHASE, SHOW_END, UNLOCK_AT, REPLAY_AT } from "./timeline.js";
 import { createEditor, createMessage, createPalette, createIntro, createDateChip } from "./ui.js";
 import { createLetter } from "./letter.js";
+import { createClip } from "./clip.js";
 import { personal } from "./personal.js";
 import { recommendTheme } from "./calendar.js";
 import { theme, TH, THEMES, createTheme, applyCssTheme, themeUrl } from "./theme.js";
@@ -33,6 +34,7 @@ const replayBtn = document.querySelector("#replayButton");
 const musicBtn = document.querySelector("#musicButton");
 const letterBtn = document.querySelector("#letterButton");
 const shareBtn = document.querySelector("#shareButton");
+const clipBtn = document.querySelector("#clipButton");
 
 const TREE = { y0: 0.55, h: 7.1, r: 2.45, z: -0.25 };   // 树冠底部高度、树高、底半径、树轴
 const GIFT_TOP = new THREE.Vector3(GIFT_LAYOUT[0].x, 1.1, GIFT_LAYOUT[0].z);   // 主礼物盒口（树干前方）
@@ -510,6 +512,12 @@ musicBtn.addEventListener("click", () => {
   musicBtn.textContent = on ? "♪ 音乐" : "♪ 已静音";
   musicBtn.classList.toggle("off", !on);
 });
+const tuneBtn = document.querySelector("#tuneButton");
+tuneBtn.textContent = "♪ " + music.tuneName;
+tuneBtn.addEventListener("click", () => {
+  music.setTune(music.tune + 1);   // 换曲；正在播放时以新谱重启循环
+  tuneBtn.textContent = "♪ " + music.tuneName;
+});
 music.tryStart();
 window.__noelMusic = music; // 调试用
 
@@ -537,6 +545,15 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove("on"), 2600);
 }
+
+/* 竖屏分享短片：录制期间轨道相机让位给 clip.js 的环绕运镜 */
+const clip = createClip(document.querySelector(".stage"), {
+  canvas: renderer.domElement, music,
+  chime: () => music.chime(),
+  onStart: () => { controls.enabled = false; controls.autoRotate = false; },
+  onEnd: () => { controls.enabled = unlocked; controls.autoRotate = unlocked; },
+});
+clipBtn.addEventListener("click", () => clip.open());
 
 /* 起始页：先选色再开播。带 ?start / ?t= / ?pause / ?debug 或系统要求减少动态时跳过（调试与截图工作流不变）。
    场景照常初始化并在 T = 0 待命，起始页盖在上面；开播只是开始推进主时钟 */
@@ -674,6 +691,10 @@ function updateScene(T) {
 }
 
 function updateCamera(T) {
+  if (clip.recording) {   // 短片录制中：环绕运镜接管镜头
+    clip.applyCamera(camera);
+    return;
+  }
   if (!unlocked && T >= UNLOCK_AT) {
     // 直接进入终章或跨过解锁时间时，也要从终场机位开始环绕。
     sampleCamera(T);
@@ -710,10 +731,30 @@ function renderFrame() {
   replayBtn.classList.toggle("hidden", T < REPLAY_AT);
   letterBtn.classList.toggle("hidden", T < REPLAY_AT);
   shareBtn.classList.toggle("hidden", T < UNLOCK_AT);
+  clipBtn.classList.toggle("hidden", T < UNLOCK_AT);
 
   updateScene(T);
   updateCamera(T);
   post.render();
+  clip.tick();   // 短片弹层开着时合成 720×1280 预览（录制中即录制源）
+}
+
+/* 运行时降档：帧耗 EMA 持续 >24ms 超 4 秒就降内部分辨率（下限 1），硬件 GPU 专属 ——
+   移植自上游「帧耗偏高时自动降 DPR」。构造期读取的 px 不动，只影响之后的渲染分辨率 */
+let livePx = px, emaMs = 16, highSince = 0;
+function degradeCheck(raw) {
+  if (softwareGPU) return;
+  emaMs += (raw * 1000 - emaMs) * .05;
+  if (!introActive && !clip.recording && emaMs > 24) {
+    if (!highSince) highSince = performance.now();
+    else if (performance.now() - highSince > 4000 && livePx > 1) {
+      livePx = Math.max(1, livePx - .25);
+      renderer.setPixelRatio(livePx);
+      post.setPixelRatio(livePx);
+      syncViewport();
+      emaMs = 16; highSince = 0;
+    }
+  } else highSince = 0;
 }
 
 function animate() {
@@ -725,6 +766,7 @@ function animate() {
     perf.frames.push([raw * 1000, T]);
     if (perf.frames.length > 2400) perf.frames.shift();
   }
+  degradeCheck(raw);
   renderFrame();
 }
 // 先让场景里每个对象都绘制一帧：着色器编译与几何体上传全部在播放前完成，播放中不新增程序和缓冲。
@@ -783,6 +825,7 @@ if (qs.has("debug")) window.__noel = { // 仅 ?debug 时暴露，供运行中调
   get T() { return T; },
   free: v => { freeCam = !!v; },
   recommended,   // 今天的推荐配色 id（null = URL 指定了配色，不做推荐）
+  get dpr() { return livePx; },   // 运行时降档后的实际像素比
   taps: () => fireworks.tapsInfo && fireworks.tapsInfo(),   // 点击烟花：{ active, total, last }
   get locked() { return !unlocked; },   // 镜头是否仍由编排掌控（测试用：启动后不应被提前解锁）
   // 逐帧检查用：按给定的 T 跑一遍场景状态（不渲染、不改播放进度），返回可断言的数值。
