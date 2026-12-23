@@ -19,14 +19,17 @@ const PATTERNS = {
   peony:  { n: 500, drag: 2.5, gravity: 1.8, life: 2.7, speed: 4.3, twinkle: .45 },
   ring:   { n: 420, drag: 2.4, gravity: 1.4, life: 2.5, speed: 4.0, twinkle: .35 },
 };
-// 六个槽位轮转：每个槽位一种花型、一套固定几何，按各自的节奏反复升空
+// 八个槽位轮转：主色爱心 / 金柳 / 主色牡丹，再配冰蓝牡丹、暖白光环、薄荷垂柳、琥珀牡丹、紫藤垂柳
+//（鲜活的多色烟花轮换，思路与上游 FIRE_COLS 一致；爱心牡丹两槽保留主题角色色，与树色呼应）
 const SLOTS = [
   { pattern: "heart",  a: TH.fwHeartA.lin, b: TH.fwHeartB.lin },   // 主色爱心
   { pattern: "willow", a: [1, .74, .34], b: [1, .92, .66] },   // 金色垂柳
   { pattern: "peony",  a: TH.fwRoseA.lin, b: TH.fwRoseB.lin },    // 主色牡丹
+  { pattern: "peony",  a: [.55, .86, 1.00], b: [.80, .95, 1.00] },   // 冰蓝牡丹
   { pattern: "ring",   a: [1, .95, .86], b: [1, .80, .70] },   // 暖白光环
-  { pattern: "willow", a: [1, .80, .46], b: [1, .95, .78] },
-  { pattern: "peony",  a: [1, .62, .50], b: [1, .92, .82] },   // 蜜桃牡丹
+  { pattern: "willow", a: [.62, 1.00, .82], b: [.90, 1.00, .94] },   // 薄荷垂柳
+  { pattern: "peony",  a: [1, .70, .44], b: [1, .88, .70] },   // 琥珀牡丹
+  { pattern: "willow", a: [.86, .70, 1.00], b: [.95, .85, 1.00] },   // 紫藤垂柳
 ];
 
 // 版面锚点与相对大小。横屏：两侧的天空（爱心烟花在树尖左侧、礼花避开树冠背后），左侧代码面板与右侧祝福文字处不放；
@@ -77,8 +80,9 @@ const VERT_BODY = `
   }
   void main(){
     float age = uTime - uBurst;
+    float head = step(1.5, aKind);   // 亮蕊头：每条花瓣最外端的白色亮珠
     vec3 p, pTail; float on = 1.;
-    if (aKind > .5) {          // 升空尾焰：跟着烟花弹往上窜、依次熄灭的小星火
+    if (aKind > .5 && aKind < 1.5) {          // 升空尾焰：跟着烟花弹往上窜、依次熄灭的小星火
       float tau = uTime - uRise - aSeed.x * .12;
       p = rocket(tau); pTail = rocket(max(tau - .1, 0.));
       on = tau > 0. && tau < ${RISE.toFixed(2)} ? 1. : 0.;
@@ -91,10 +95,11 @@ const VERT_BODY = `
     vUv = vec2(0.); vStretch = 0.; vA = 0.; vPx = 1.; vSeed = fract(aSeed.x * 7.31);
     if (on < .5 || ch.w <= .001 || ct.w <= .001) { gl_Position = vec4(2., 2., 2., 1.); return; }
     float size = min(aSeed.y * uScale * uPx / max(-mv.z, .1), 30. * uPx);
+    size *= 1. + head * .45;
     float tw = .6 + .4 * sin(age * (14. + aSeed.x * 18.) + aSeed.x * 40.);
     float strobe = mix(1., step(.3, fract(age * 6. + aSeed.x * 9.)), uTwinkle * smoothstep(.25, .8, age / uLife));
-    vA = uPower * (aKind > .5 ? (.5 + .5 * tw) : smoothstep(0., .04, age) * (1. - smoothstep(.5 * uLife, uLife, age)) * tw * strobe);
-    vColor = mix(uColorA, uColorB, fract(aSeed.w * 3.7));
+    vA = uPower * (aKind > .5 && aKind < 1.5 ? (.5 + .5 * tw) : smoothstep(0., .04, age) * (1. - smoothstep(.5 * uLife, uLife, age)) * (tw + head * .5) * strobe);
+    vColor = mix(mix(uColorA, uColorB, fract(aSeed.w * 3.7)), vec3(1., .98, .92), .62 * head);
     vPx = 1. / size;
     gl_Position = stretchQuad(ch, ct, aCorner, size * .5, .85, uViewport);
   }`;
@@ -107,41 +112,74 @@ const FRAG = GLSL_STAR + GLSL_STREAK_FRAG + `
     gl_FragColor = vec4(vColor * 2.0, a);
   }`;
 
-// 每颗星火的出发方向（花型自身的局部坐标：x 右、y 上、z 朝镜头），尾部留零给升空尾焰
-function directions(pattern, n, total, rng) {
-  const dir = new Float32Array(total * 3);
-  for (let i = 0; i < n; i++) {
-    let x, y, z;
-    if (pattern === "heart") {
-      // 心形曲线 x = 16 sin³t，y = 13 cos t − 5 cos 2t − 2 cos 3t − cos 4t（除以 17 归一）；七成在轮廓上，三成向内填实
-      const t = i / n * TAU + rng() * .02, fill = rng() < .3 ? .45 + Math.sqrt(rng()) * .55 : 1;
-      x = 16 * Math.pow(Math.sin(t), 3) / 17 * fill;
-      y = (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 17 * fill;
-      z = rng.gauss() * .04;
-    } else if (pattern === "ring") {
-      const t = rng() * TAU; x = Math.cos(t); y = Math.sin(t); z = rng.gauss() * .07;
-    } else {
-      // 球面均匀分布；垂柳竖向压得更扁，星火往外走得多、往上冲得少
-      const zc = rng() * 2 - 1, ph = rng() * TAU, rc = Math.sqrt(Math.max(1 - zc * zc, 0));
-      x = rc * Math.cos(ph); y = rc * Math.sin(ph) * (pattern === "willow" ? .75 : .88); z = zc * .9;
-    }
+// 星火发射结构（移植自上游 burstFirework 的「金角菊花串珠」）：
+// 球面按黄金角均布 ~n/7 条放射「花瓣」，每条 6 颗不同初速的串珠拉出虚线光轨 + 一颗白色亮蕊头，
+// 余量做内层随机填充；爱心保持双圈轮廓（外圈清晰、内圈呼应），光环用同径串珠点成虚线圆。
+// 返回 { dir, seed, kind }：kind 0 星火 / 2 亮蕊头（升空尾焰另算）
+function emitStars(pattern, n, rng) {
+  const dir = new Float32Array(n * 3), seed = new Float32Array(n * 4), kind = new Float32Array(n);
+  const GOLDEN = 2.39996323, BEADS = 6;
+  let i = 0;
+  const put = (x, y, z, spd, size, k) => {
+    if (i >= n) return;
     const l = Math.hypot(x, y, z) || 1;
     dir.set([x / l, y / l, z / l], i * 3);
+    seed.set([rng(), size, spd, rng()], i * 4);
+    kind[i] = k;
+    i++;
+  };
+  if (pattern === "heart") {
+    const heartAt = t => [16 * Math.pow(Math.sin(t), 3) / 17,
+      (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 17];
+    const nc = Math.max(24, Math.round(n * .55));
+    for (let r = 0; r < nc; r++) {   // 外圈轮廓（清晰）+ 内圈（呼应）
+      const t = r / nc * TAU, [hx, hy] = heartAt(t);
+      put(hx, hy, rng.gauss() * .03, rng.range(.94, 1.04), rng.range(.085, .12), 0);
+      if (i >= n) break;
+      put(hx * .62, hy * .62, rng.gauss() * .03, rng.range(.56, .64), rng.range(.06, .095), 0);
+    }
+    while (i < n) {   // 余量向内填实
+      const t = rng() * TAU, fill = .3 + Math.sqrt(rng()) * .68, [hx, hy] = heartAt(t);
+      put(hx * fill, hy * fill, rng.gauss() * .04, rng.range(.4, .8), rng.range(.055, .09), 0);
+    }
+  } else {
+    const rays = Math.max(14, Math.min(42, Math.round(n / 7)));
+    const per = rays * (BEADS + 1);
+    const flatY = pattern === "willow" ? .75 : .96, flatZ = pattern === "willow" ? .62 : .62;
+    for (let r = 0; r < rays; r++) {
+      const u = 1 - 2 * (r + .5) / rays, s = Math.sqrt(Math.max(1 - u * u, 0));
+      const th = r * GOLDEN;
+      const dx = Math.cos(th) * s * 1.08, dy = u * .96 * (pattern === "ring" ? 1 : flatY), dz = Math.sin(th) * s * flatZ;
+      const base = rng.range(.9, 1.1);
+      for (let j = 0; j < BEADS; j++) {   // 串珠：同一条花瓣上初速从内到外，拉出虚线光轨
+        const f = .34 + .66 * (j / (BEADS - 1));
+        put(dx, dy, dz, f * base, rng.range(.07, .125) * (.8 + .3 * j / BEADS), 0);
+        if (i >= n) break;
+      }
+      put(dx, dy, dz, 1.02, rng.range(.13, .17), 2);   // 白色亮蕊头
+    }
+    while (i < n) {   // 内层填充：慢速随机球，撑出花的体积
+      const zc = rng() * 2 - 1, ph = rng() * TAU, rc = Math.sqrt(Math.max(1 - zc * zc, 0));
+      const sp = .42 * (.6 + .6 * rng());
+      put(rc * Math.cos(ph), rc * Math.sin(ph) * flatY, zc * flatZ, sp, rng.range(.06, .1), 0);
+    }
   }
-  return dir;
+  return { dir, seed, kind };
 }
 
 // tier：粒量档位；refs：树尖爱心与树冠中段的世界坐标（定位用）；place：(锚点, 景深, 时刻, 位置出参, 基向量出参) → 世界坐标
 //（见 main.js 的 frameToWorld）；layout：() => { aspect 取景框宽高比, key 版面版本号 }，版面变化时重新定位；
 // camera + interactive：终章解锁后点屏幕放烟花的互动槽位（见 spawn）
-export function createFireworks({ tier = 1, pixelRatio = 1, softTex = null, refs, place, layout, camera = null, interactive = 0 }) {
+export function createFireworks({ tier = 1, pixelRatio = 1, softTex = null, refs, place, layout, camera = null, interactive = 0, sfx = {} }) {
   const group = new THREE.Group(), rng = createRng(1204), tables = anchorTables(refs);
   // 每个槽位一种花型、一套固定几何；排片烟花与点击烟花共用同一套构建
   const buildShell = def => {
     const pat = PATTERNS[def.pattern], n = Math.round(pat.n * tier), tail = Math.round(26 * Math.max(tier, .5)), total = n + tail;
-    const seed = new Float32Array(total * 4), kind = new Float32Array(total), willow = def.pattern === "willow";
-    // aSeed：x 相位 / y 尺寸 / z 初速系数 / w 色相
-    for (let i = 0; i < n; i++) seed.set([rng(), rng() < .05 ? rng.range(.14, .2) : rng.range(.07, .13), willow ? rng.range(.5, 1.3) : rng.range(.84, 1.16), rng()], i * 4);
+    const stars = emitStars(def.pattern, n, rng);
+    const dir = new Float32Array(total * 3); dir.set(stars.dir);
+    const seed = new Float32Array(total * 4); seed.set(stars.seed);
+    const kind = new Float32Array(total); kind.set(stars.kind);
+    // aSeed：x 相位 / y 尺寸 / z 初速系数（串珠占比）/ w 色相；尾部是升空尾焰的小星火
     for (let i = n; i < total; i++) { seed.set([rng(), rng.range(.05, .09), 1, rng()], i * 4); kind[i] = 1; }
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -154,7 +192,7 @@ export function createFireworks({ tier = 1, pixelRatio = 1, softTex = null, refs
       },
       vertexShader: VERT + GLSL_BILLBOARD + VERT_BODY, fragmentShader: FRAG,
     });
-    const mesh = new THREE.Mesh(quadGeometry(total, { position: [3, new Float32Array(total * 3)], aDir: [3, directions(def.pattern, n, total, rng)], aSeed: [4, seed], aKind: [1, kind] }), mat);
+    const mesh = new THREE.Mesh(quadGeometry(total, { position: [3, new Float32Array(total * 3)], aDir: [3, dir], aSeed: [4, seed], aKind: [1, kind] }), mat);
     mesh.frustumCulled = false; mesh.visible = false; mesh.renderOrder = 1;
     group.add(mesh);
     // 绽放瞬间的一团柔光
@@ -200,6 +238,8 @@ export function createFireworks({ tier = 1, pixelRatio = 1, softTex = null, refs
       u.uTime.value = T; u.uPower.value = 1; u.uRise.value = ev.launch; u.uBurst.value = ev.burst;
       u.uSpeed.value = s.pat.speed * ev.scale;
       u.uOrigin.value.copy(ev.origin); u.uBase.value.copy(ev.base); u.uBasis.value.copy(ev.basis);
+      if (s.fired !== ev.launch && T >= ev.launch) { s.fired = ev.launch; if (T < ev.burst + .1) sfx.whistle && sfx.whistle(); }   // 升空哨声
+      if (s.boomed !== ev.burst && T >= ev.burst) { s.boomed = ev.burst; if (T < ev.burst + .2) sfx.boom && sfx.boom(); }   // 绽放闷响
       if (age >= 0 && age < .5) {
         s.flash.position.copy(ev.origin);
         s.flash.scale.setScalar(3.4 * ev.scale + age * 8);
@@ -245,6 +285,8 @@ export function createFireworks({ tier = 1, pixelRatio = 1, softTex = null, refs
       u.uTime.value = T; u.uPower.value = 1; u.uRise.value = ev.launch; u.uBurst.value = ev.burst;
       u.uSpeed.value = s.pat.speed * r.scale;
       u.uOrigin.value.copy(r.origin); u.uBase.value.copy(r.base); u.uBasis.value.copy(r.basis);
+      if (s.fired !== ev.launch && T >= ev.launch) { s.fired = ev.launch; if (T < ev.burst + .1) sfx.whistle && sfx.whistle(); }
+      if (s.boomed !== ev.burst && T >= ev.burst) { s.boomed = ev.burst; if (T < ev.burst + .2) sfx.boom && sfx.boom(); }
       // 绽放柔光：起爆就足够大（小而亮的闪光会在 1/4 分辨率的泛光里缩成一个方块），半秒内散开、熄灭
       if (age >= 0 && age < .5) {
         s.flash.position.copy(r.origin);

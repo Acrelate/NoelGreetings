@@ -34,10 +34,13 @@ const VERT = /* glsl */ `
 attribute float aSize;
 attribute float aOrd;
 attribute float aKind;
+attribute float aHouse;
 uniform float uTime;
 uniform float uScale;
 uniform float uReveal;
 uniform float uBright;
+uniform float uHit;
+uniform float uHitTime;
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
@@ -55,6 +58,10 @@ void main() {
     alpha = clamp((uReveal - aOrd * 0.55) / 0.45, 0.0, 1.0);
   }
   vAlpha = alpha;
+  // 点中小屋：整栋亮灯眨眼（指数衰减 + 轻微闪烁），像有人应声把灯全打开
+  float hitF = (abs(aHouse - uHit) < .5) ? exp(-max(uTime - uHitTime, 0.) * 1.2) * (.75 + .25 * sin(uTime * 12.)) : 0.;
+  vColor *= 1. + hitF * 2.4;
+  vAlpha = min(1.4, vAlpha * (1. + hitF));
   // 暖黄光的窗灯 / 门灯 / 小路按颜色挑出（用原始颜色判断），整体提亮并让暖光更亮进 bloom
   float warm = step(0.85, color.r) * step(color.b, 0.62);
   float tw = 0.78 + 0.22 * sin(uTime * (1.6 + fract(aOrd * 7.0) * 2.4) + aOrd * 97.0);
@@ -76,19 +83,21 @@ void main() {
 }
 `;
 
-export function createTown({ tier = 1, pixelRatio = 1 } = {}) {
+export function createTown({ tier = 1, pixelRatio = 1, camera = null } = {}) {
   const rng = createRng(424);
   const gauss = () => rng.gauss();
   const RND = (a, b) => rng.range(a, b);
   const rnd = () => rng();
+  let curHouse = 5;   // 归属：0–4 小屋 / 5 松树 / 6 小路 / 7 炊烟（点小屋亮灯用）
 
-  const pos = [], col = [], size = [], ord = [], kind = [];
+  const pos = [], col = [], size = [], ord = [], kind = [], house = [];
   function push(x, y, z, c, s, o, k = 0) {
     pos.push(x, y, z);
     col.push(c[0], c[1], c[2]);
     size.push(s);
     ord.push(Math.min(o, 0.99));
     kind.push(k);
+    house.push(curHouse);
   }
   // 上游 townPush：高斯抖动 + 星屑散色；本项目把散色并入轻微亮度抖动，色相不变
   function townPush(wx, wy, wz, c, s, o, jit = 0.008, k = 0) {
@@ -108,6 +117,7 @@ export function createTown({ tier = 1, pixelRatio = 1 } = {}) {
 
   const roofN = Math.round(170 * tier), wallN = Math.round(100 * tier);
   TOWNS.forEach((T, hi) => {
+    curHouse = hi;
     const cr = Math.cos(T.rot), sr = Math.sin(T.rot);
     const W2 = T.w / 2, D2 = T.w * 0.42, h = T.h, rh = T.rh, ridgeY = h + rh;
     const P = (lx, ly, lz) => [T.x + lx * cr - lz * sr, TOWN_FLOOR + ly, T.z + lx * sr + lz * cr];
@@ -233,6 +243,7 @@ export function createTown({ tier = 1, pixelRatio = 1 } = {}) {
   });
 
   // 3 棵迷你松树
+  curHouse = 5;
   TOWN_PINES.forEach((p, pi) => {
     const s = p.s, ord0 = 0.27 + pi * 0.035;
     townLine(p.x, TOWN_FLOOR, p.z, p.x, TOWN_FLOOR + s * 0.32, p.z, [0.42, 0.40, 0.54], 0.02, ord0);
@@ -264,6 +275,7 @@ export function createTown({ tier = 1, pixelRatio = 1 } = {}) {
     return [x, z];
   };
   const pathN = Math.round(720 * tier);
+  curHouse = 6;
   for (let i = 0; i < pathN; i++) {
     const s = Math.pow(rnd(), 0.92);
     const pt = pathPt(s);
@@ -278,6 +290,7 @@ export function createTown({ tier = 1, pixelRatio = 1 } = {}) {
   geo.setAttribute("aSize", new THREE.Float32BufferAttribute(size, 1));
   geo.setAttribute("aOrd", new THREE.Float32BufferAttribute(ord, 1));
   geo.setAttribute("aKind", new THREE.Float32BufferAttribute(kind, 1));
+  geo.setAttribute("aHouse", new THREE.Float32BufferAttribute(house, 1));
   const mat = new THREE.ShaderMaterial({
     vertexShader: VERT,
     fragmentShader: FRAG,
@@ -286,6 +299,8 @@ export function createTown({ tier = 1, pixelRatio = 1 } = {}) {
       uScale: { value: 700 },
       uReveal: { value: 0 },
       uBright: { value: 1.85 },
+      uHit: { value: -1 },
+      uHitTime: { value: -1e3 },
       uPx: { value: pixelRatio },
     },
     transparent: true,
@@ -303,7 +318,9 @@ export function createTown({ tier = 1, pixelRatio = 1 } = {}) {
   group.scale.setScalar(SCALE);
   group.position.z = DIST;
 
+  let lastT = 0;
   function update(T) {
+    lastT = T;
     const reveal = T < 14.5 ? 0 : T > 16.2 ? 1 : (T - 14.5) / 1.7;
     mat.uniforms.uReveal.value = reveal;
     mat.uniforms.uTime.value = T;
@@ -311,5 +328,26 @@ export function createTown({ tier = 1, pixelRatio = 1 } = {}) {
   }
   update(0);
 
-  return { group, update, count: pos.length / 3 };
+  // 小屋的世界坐标（点击拾取用）：整组缩放 + 退后都已固定，直接换算
+  const centers = TOWNS.map(T => new THREE.Vector3(T.x * SCALE, (T.h + T.rh) * .5 * SCALE, T.z * SCALE + DIST));
+  const pv = new THREE.Vector3();
+  function hit(nx, ny, cam) {
+    const c = cam || camera;
+    if (!c) return -1;
+    let best = -1, bestD = .13;   // NDC 距离阈值（约屏幕高度的 6.5%）
+    for (let i = 0; i < centers.length; i++) {
+      pv.copy(centers[i]).project(c);
+      if (pv.z > 1) continue;
+      const dx = (pv.x * .5 + .5) - (nx * .5 + .5), dy = (pv.y * .5 + .5) - (ny * .5 + .5);
+      const d = Math.hypot(dx * 1.6, dy);   // x 按 16:10 视口粗略加权
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best >= 0) {
+      mat.uniforms.uHit.value = best;
+      mat.uniforms.uHitTime.value = lastT;
+    }
+    return best;
+  }
+
+  return { group, update, hit, count: pos.length / 3 };
 }

@@ -9,6 +9,8 @@
 - src/calendar.js —— 农历/节气/节日数据表与换算（上游自述其农历数据源自 MIT 的 jjonline/calendar.js）
 - src/town.js —— 雪夜小镇粒子生成（Phase 2）
 - src/stage.js —— 夜空背景 shader（极光/月晕/远山/冰湖/星野，整体移植后按 vUv 重构坐标、接入主题色与轨道相机视差）
+- src/fireworks.js —— 菊花串珠爆发结构（金角放射 × 串珠光轨 × 白色亮蕊头）
+- src/theme.js —— 六套预设主题的专属夜空色表（移植自上游对应主题的 skyTint/极光三色）
 - src/clip.js —— 竖屏分享短片录制器（Phase 3）
 - src/music.js —— 音乐盒曲目谱（Phase 3，仅音符数据）
 

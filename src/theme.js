@@ -143,6 +143,19 @@ export const ROSE = {
 // 主色的 OKLCH 色相（以缎带为准）；?hue= 与滑杆用的都是它
 export const ROSE_HUE = hueOf(ROSE.satin);
 
+// 预设：hue 是主色的 OKLCH 色相，swatch 是选色面板里的色块。新增一种配色只要在这里加一行。
+// sky 是该配色专属的夜空（背景 shader 的天幕基底与极光三色，线性 RGB）——与树色手工适配，
+// 数值移植自上游对应主题（玫瑰粉≈极光暮雪、紫≈月华绯雪、冰蓝≈雪国童话、松绿≈松林暖夜、
+// 鎏金≈黑金香槟、绯红≈玫瑰星云的暖红变体）；自定义色相（?hue=）仍按色相旋转推导夜空
+const SKY = {
+  rose:    { tint: [.012, .036, .082], a: [.12, .94, .66], b: [.20, .56, .98], c: [.68, .34, .94] },
+  violet:  { tint: [.020, .016, .048], a: [.94, .46, .72], b: [.46, .56, .98], c: [.68, .34, .94] },
+  ice:     { tint: [.014, .036, .068], a: [.38, .74, 1.00], b: [.70, .86, 1.00], c: [1.00, .82, .52] },
+  pine:    { tint: [.012, .034, .044], a: [.16, .86, .52], b: [.22, .62, .72], c: [.92, .72, .38] },
+  gold:    { tint: [.022, .018, .032], a: [.96, .74, .36], b: [.56, .46, .80], c: [.84, .44, .48] },
+  crimson: { tint: [.042, .016, .020], a: [1.00, .45, .40], b: [1.00, .68, .38], c: [.86, .34, .52] },
+};
+
 // 预设：hue 是主色的 OKLCH 色相，swatch 是选色面板里的色块。新增一种配色只要在这里加一行
 export const THEMES = [
   { id: "rose",    label: "玫瑰粉", hue: ROSE_HUE },
@@ -162,10 +175,17 @@ export function createTheme(hue) {
   return out;
 }
 
+// 预设主题的专属夜空：把 skyTint/auroraA/B/C 换成与树色手工适配的那套（玫瑰粉保持 ROSE 本身，角色表不做变换）
+function applySky(colors, sky) {
+  if (!sky || colors === ROSE) return colors;
+  const out = { ...colors, skyTint: lin(...sky.tint), auroraA: lin(...sky.a), auroraB: lin(...sky.b), auroraC: lin(...sky.c) };
+  return out;
+}
+
 // 地址里的配色：?theme=预设名，或 ?hue=色相；都没有就是玫瑰粉
 export function readTheme(search) {
   const qs = new URLSearchParams(search), preset = THEMES.find(t => t.id === qs.get("theme")), hue = parseFloat(qs.get("hue"));
-  if (preset) return { id: preset.id, label: preset.label, hue: preset.hue, colors: createTheme(preset.hue) };
+  if (preset) return { id: preset.id, label: preset.label, hue: preset.hue, colors: applySky(createTheme(preset.hue), SKY[preset.id]) };
   if (!Number.isNaN(hue)) return { id: "custom", label: "自定义", hue: (hue % 360 + 360) % 360, colors: createTheme(hue) };
   return { id: THEMES[0].id, label: THEMES[0].label, hue: ROSE_HUE, colors: ROSE };
 }

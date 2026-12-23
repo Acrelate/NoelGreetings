@@ -147,13 +147,13 @@ export function needleMaterial({ bulbs, pixelRatio, mirror = false, end, treeZ =
       uTime: { value: 0 }, uPx: { value: pixelRatio }, uScale: { value: 700 }, uFade: { value: 1 },
       uForm: { value: 0 }, uS2: { value: 0 }, uG2: { value: 0 }, uSpin: { value: 0 }, uSwirl: { value: 0 },
       uEnd: { value: end }, uTreeZ: { value: treeZ }, uRibbonLit: { value: false },
-      uMirror: { value: mirror ? 1 : 0 }, uBulb: { value: bulbs }, uBurstGlow: { value: 0 },
+      uMirror: { value: mirror ? 1 : 0 }, uBulb: { value: bulbs }, uBurstGlow: { value: 0 }, uGalaxy: { value: 0 },
     },
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     vertexShader: `
       attribute vec3 aColor; attribute float aSize; attribute float aSeed; attribute float aDelay;
       attribute vec3 aDir; attribute float aKind; attribute vec3 aDisk, aFunnel;
-      uniform float uTime, uPx, uScale, uFade, uForm, uS2, uG2, uSpin, uSwirl, uTreeZ, uMirror, uBurstGlow;
+      uniform float uTime, uPx, uScale, uFade, uForm, uS2, uG2, uSpin, uSwirl, uTreeZ, uMirror, uBurstGlow, uGalaxy;
       uniform vec3 uEnd;
       uniform bool uRibbonLit;
       uniform vec4 uBulb[NB];
@@ -182,6 +182,12 @@ export function needleMaterial({ bulbs, pixelRatio, mirror = false, end, treeZ =
         }
         p.x += sin(uTime * .8 + p.y * .7 + aSeed) * .014 * k;     // 成树后随风轻摆
         p.z += cos(uTime * .6 + p.y * .5 + aSeed * 1.7) * .014 * k;
+        if (uGalaxy > 0.) {
+          // 星散：整棵树化回旋臂星盘（复用爆散星盘的几何与差速旋转），色彩也退回星尘的暖白亮点
+          float ga = uSpin * (1.25 - .1 * length(aDisk.xz)) + uGalaxy * aSeed * .8, gca = cos(ga), gsa = sin(ga);
+          vec3 gal = vec3(aDisk.x * gca - aDisk.z * gsa, aDisk.y, aDisk.x * gsa + aDisk.z * gca);
+          p = mix(p, gal, uGalaxy);
+        }
         vec4 mv = modelViewMatrix * vec4(p, 1.);
         // 针叶在屏幕上的朝向：把枝条方向投到视空间，正对视线时缩成圆点
         vec3 vd = normalMatrix * aDir;
@@ -216,8 +222,10 @@ export function needleMaterial({ bulbs, pixelRatio, mirror = false, end, treeZ =
         float front = k > 0. && k < 1. ? 1. - abs(k * 2. - 1.) : 0.;
         c += vec3(${TH.front.glsl}) * front * .55; a = mix(a, .62, front * .6); sz *= 1. + front * .5;
         // 贴近镜头的粒子淡出并限制尺寸：镜头钻进树冠时不会糊成一大片白
-        float dist = max(-mv.z, .1), pxSize = mix(dustS, sz, k) * uScale * uPx / dist;
-        vC = mix(dustC, c, k); vA = mix(dustA, a, k) * smoothstep(.9, 2.8, dist) * min(1., 22. * uPx / pxSize); vK = k; vKind = aKind;
+        float dist = max(-mv.z, .1), pxSize = mix(mix(dustS, sz, k), dustS * 1.2, uGalaxy) * uScale * uPx / dist;
+        vC = mix(mix(dustC, c, k), dustC * 1.15, uGalaxy);
+        vA = mix(mix(dustA, a, k), dustA * 1.35, uGalaxy) * smoothstep(.9, 2.8, dist) * min(1., 22. * uPx / pxSize);
+        vK = k * (1. - uGalaxy); vKind = aKind;
         // 竖屏取景会露出地面以下的区域，隐藏礼物底下被移出场景的光尘。
         if (position.y < 0.) vA *= 1. - smoothstep(0., .5, k);
         if (uMirror > .5) vA *= .25 * exp(-max(0., p.y) * .7);

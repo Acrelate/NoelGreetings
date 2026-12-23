@@ -96,6 +96,10 @@ button { font: inherit }
 .ghost.off { opacity: .55; border-style: dashed }
 .ghost span { color: var(--accent) }
 .hidden { display: none }
+/* 按钮栏默认收起：只露 ✦ 与「跳过」，点 ✦ 展开；折叠按钮淡出下沉，不再占视觉 */
+.actions .fold { transition: opacity .3s, transform .3s }
+.actions:not(.open) .fold { opacity: 0; transform: translateY(12px); pointer-events: none }
+.menu-btn { min-width: 42px; padding: 9px 0; font-size: 13px }
 
 /* —— 配色选择：面板挂在按钮栏里，浮在按钮上方 —— */
 .palette {

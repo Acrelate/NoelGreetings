@@ -123,13 +123,83 @@ export function createMusic() {
     bell(93, t + .09, .7);
   }
 
+  // 五声音阶风铃（宫商角徵羽）：点小屋亮灯时按小屋序号奏响不同的两个音
+  function chimeNote(i) {
+    ensure();
+    if (ctx.state === "suspended") ctx.resume();
+    const penta = [76, 78, 81, 83, 86];   // E5 · 升F5 · A5 · B5 · D6（五声音阶）
+    const n = penta[((i | 0) % penta.length + penta.length) % penta.length];
+    const t = ctx.currentTime + .01;
+    bell(n, t, .6);
+    bell(n + 7, t + .1, .9);
+  }
+
+  // 烟花升空的哨声：正弦滑音 + 颤音，0.8 秒内从高音滑落
+  function whistle() {
+    ensure();
+    if (ctx.state === "suspended") ctx.resume();
+    const t = ctx.currentTime + .01;
+    const osc = ctx.createOscillator(), g = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(1350, t);
+    osc.frequency.exponentialRampToValueAtTime(380, t + .8);
+    lfo.type = "sine"; lfo.frequency.value = 11; lg.gain.value = 26;
+    lfo.connect(lg); lg.connect(osc.frequency);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(.05, t + .05);
+    g.gain.exponentialRampToValueAtTime(.0001, t + .85);
+    osc.connect(g); g.connect(master);
+    osc.start(t); osc.stop(t + .9); lfo.start(t); lfo.stop(t + .9);
+  }
+
+  // 烟花绽放的低沉闷响：低通噪声 + 一下低音鼓点
+  function boom() {
+    ensure();
+    if (ctx.state === "suspended") ctx.resume();
+    const t = ctx.currentTime + .01;
+    const len = Math.floor(ctx.sampleRate * .45), buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.2);
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 420;
+    const g = ctx.createGain(); g.gain.setValueAtTime(.22, t); g.gain.exponentialRampToValueAtTime(.0001, t + .5);
+    src.connect(lp); lp.connect(g); g.connect(master);
+    src.start(t);
+    const thump = ctx.createOscillator(), tg = ctx.createGain();
+    thump.type = "sine";
+    thump.frequency.setValueAtTime(120, t);
+    thump.frequency.exponentialRampToValueAtTime(52, t + .3);
+    tg.gain.setValueAtTime(.16, t); tg.gain.exponentialRampToValueAtTime(.0001, t + .35);
+    thump.connect(tg); tg.connect(master);
+    thump.start(t); thump.stop(t + .4);
+  }
+
+  // 星散 / 聚树的一阵风：带通噪声的频率与响度各扫一次
+  function whoosh() {
+    ensure();
+    if (ctx.state === "suspended") ctx.resume();
+    const t = ctx.currentTime + .01;
+    const len = Math.floor(ctx.sampleRate * .9), buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 1.1;
+    bp.frequency.setValueAtTime(300, t);
+    bp.frequency.exponentialRampToValueAtTime(1600, t + .5);
+    bp.frequency.exponentialRampToValueAtTime(500, t + .9);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(.0001, t);
+    g.gain.exponentialRampToValueAtTime(.11, t + .3);
+    g.gain.exponentialRampToValueAtTime(.0001, t + .9);
+    src.connect(bp); bp.connect(g); g.connect(master);
+    src.start(t); src.stop(t + .95);
+  }
+
   // 自动播放被拦截时，任何一次点击后自动恢复
   window.addEventListener("pointerdown", () => {
     if (wanted && !playing) tryStart();
   }, { passive: true });
 
   return {
-    tryStart, toggle, stop, chime, setTune, streamDest,
+    tryStart, toggle, stop, chime, chimeNote, whistle, boom, whoosh, setTune, streamDest,
     get playing() { return playing; },
     get tune() { return tuneIdx; },
     get tuneName() { return TUNES[tuneIdx].name; },

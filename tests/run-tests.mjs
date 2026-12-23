@@ -582,6 +582,14 @@ async function main() {
     await waitBoot(cdpV);
     const violet = await evaluate(cdpV, `(async () => ({ swatch: (await import('./src/theme.js')).THEMES.find(t => t.id === "violet").swatch, ...${themeInfo} }))()`);
     check("?theme=violet 换成紫色，界面配色同步", violet.id === "violet" && violet.accent === violet.swatch && !violet.retheme, JSON.stringify(violet));
+    // 主题夜空：预设主题带手工适配的天幕/极光三色（与树色呼应），玫瑰粉保持 ROSE 本体不变
+    const sky = await evaluate(cdpV, `(async () => {
+      const t = await import('./src/theme.js');
+      const v = t.readTheme('?theme=violet').colors, p = t.readTheme('?theme=pine').colors, r = t.readTheme('').colors;
+      return { vt: v.skyTint.lin.join(","), pt: p.skyTint.lin.join(","), rt: r.skyTint.lin.join(","),
+        va: v.auroraA.lin.join(","), pa: p.auroraA.lin.join(","), roseIsRose: r === t.ROSE };
+    })()`);
+    check("主题夜空与树色适配：紫/松绿各有专属天幕，玫瑰粉角色表不变", sky.vt !== sky.rt && sky.pt !== sky.rt && sky.vt !== sky.pt && sky.roseIsRose, JSON.stringify(sky));
     const vnan = await scanHDR(cdpV, [0, 1.05, 2.45, 3.3, 6.5, 9.85, 12.7, 17.5, 19.7, 21.3, 26.9]);
     check("紫色全阶段 HDR 缓冲无 NaN / Inf", vnan.bad.length === 0, vnan.bad.map(([t, c]) => `t=${t}s ×${c}`).join(", "));
     for (const [t, name] of [[2.9, "theme-violet-02.90"], [19.7, "theme-violet-19.70"]]) {
@@ -924,6 +932,32 @@ async function main() {
     await sleep(400);
     const afterDrag = await evaluate(cdpT, "window.__noel.taps()");
     check("拖动旋转视角不放烟花", afterDrag.total === 1, `total ${afterDrag.total}`);
+    // 点树回应：树轴中心附近命中、屏幕远角不命中
+    const treeHitCenter = await evaluate(cdpT, "window.__noel.treeHit(0, -0.05)");
+    const treeHitCorner = await evaluate(cdpT, "window.__noel.treeHit(0.75, 0.4)");
+    check("点树拾取：树身命中、远角落空", typeof treeHitCenter === "number" && treeHitCenter > 0 && (treeHitCorner === null || treeHitCorner < 0), `center=${treeHitCenter} corner=${treeHitCorner}`);
+    // 按钮栏默认收起，✦ 展开后再收起
+    const foldedBefore = await evaluate(cdpT, "!document.querySelector('.actions').classList.contains('open')");
+    await evaluate(cdpT, "document.querySelector('#menuButton').click()");
+    const unfolded = await evaluate(cdpT, "document.querySelector('.actions').classList.contains('open')");
+    await evaluate(cdpT, "document.querySelector('#menuButton').click()");
+    const foldedAfter = await evaluate(cdpT, "!document.querySelector('.actions').classList.contains('open')");
+    check("按钮栏默认收起，✦ 展开再收起", foldedBefore && unfolded && foldedAfter, `before=${foldedBefore} open=${unfolded} after=${foldedAfter}`);
+    // 星散 / 聚树：展开按钮栏后点星散，星河形变平滑到位，再聚树复原
+    await evaluate(cdpT, "document.querySelector('#menuButton').click()");
+    await evaluate(cdpT, "document.querySelector('#scatterButton').click()");
+    const galaxyOn = await waitUntil(cdpT, "window.__noel.galaxy > .5", 5000);
+    await evaluate(cdpT, "document.querySelector('#scatterButton').click()");
+    const galaxyOff = await waitUntil(cdpT, "window.__noel.galaxy < .5", 5000);
+    check("星散/聚树：按钮驱动星河形变并复原", galaxyOn && galaxyOff, `on=${galaxyOn} off=${galaxyOff}`);
+    {
+      await evaluate(cdpT, "document.querySelector('#scatterButton').click()");
+      await waitUntil(cdpT, "window.__noel.galaxy > .5", 5000);
+      await sleep(800);
+      const { data } = await cdpT.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(resolve(ARTIFACTS, "galaxy-scatter.png"), Buffer.from(data, "base64"));
+      await evaluate(cdpT, "document.querySelector('#scatterButton').click()");
+    }
     await cdpT.send("Emulation.clearDeviceMetricsOverride");
     check("互动烟花无脚本错误", cdpT.errors.length === 0, cdpT.errors.join(" | "));
 

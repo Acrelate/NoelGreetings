@@ -35,6 +35,9 @@ const musicBtn = document.querySelector("#musicButton");
 const letterBtn = document.querySelector("#letterButton");
 const shareBtn = document.querySelector("#shareButton");
 const clipBtn = document.querySelector("#clipButton");
+const scatterBtn = document.querySelector("#scatterButton");
+const menuBtn = document.querySelector("#menuButton");
+const actionsEl = document.querySelector(".actions");
 
 const TREE = { y0: 0.55, h: 7.1, r: 2.45, z: -0.25 };   // 树冠底部高度、树高、底半径、树轴
 const GIFT_TOP = new THREE.Vector3(GIFT_LAYOUT[0].x, 1.1, GIFT_LAYOUT[0].z);   // 主礼物盒口（树干前方）
@@ -351,6 +354,9 @@ scene.add(pool);
 const poolTwin = new THREE.Points(poolGeo, poolMats[1]);   // 地面倒影
 poolTwin.frustumCulled = false; poolTwin.renderOrder = 2;
 mirror.addTwin(pool, poolTwin);
+// 星散时要随星尘一起隐掉的实心配件：树上的彩球（倒影孪生体各自有实例矩阵，一起收）
+const baubleMeshes = [];
+tree.group.traverse(o => { if (o.isInstancedMesh) baubleMeshes.push(o); });
 
 /* ————— 树尖爱心 ————— */
 
@@ -363,6 +369,7 @@ mirror.group.add(heart.mirror);   // 倒影孪生体自己跟随爱心的位置 
 const mistA = makeFlash(TH.treeGlow.hex), mistB = makeFlash(TH.glowEdge.hex);
 mistA.position.set(0, 3.1, TREE.z - .2);
 mistB.position.set(0, 5.3, TREE.z - .3);
+const flashTree = makeFlash(TH.glint.hex);   // 点树回应：一圈金粉在点击处亮起又散开
 
 /* ————— 雪 与 远景星尘 ————— */
 
@@ -370,8 +377,8 @@ const snow = createSnow({ count: lowEnd ? 900 : 1800, pixelRatio: px });
 scene.add(snow.points);
 const dust = createDust({ pixelRatio: px });
 scene.add(dust.points);
-// 雪夜小镇：树后地平线上的远景（成树收尾时淡入，之后常驻）
-const town = createTown({ tier: lowEnd ? 0.35 : 1, pixelRatio: px });
+// 雪夜小镇：环抱树脚的夜色小屋（成树收尾时淡入，之后常驻；小屋可点亮）
+const town = createTown({ tier: lowEnd ? 0.35 : 1, pixelRatio: px, camera });
 scene.add(town.group);
 frameScene();
 syncViewport();
@@ -439,9 +446,10 @@ function frameToWorld(anchor, depth, T, out, basis) {
 }
 const fireworks = createFireworks({
   tier: lowEnd ? .4 : 1, pixelRatio: px, softTex, place: frameToWorld, camera,
-  interactive: 3,   // 点屏幕放烟花的互动槽位（轮换三种花型）
+  interactive: 3,   // 点屏幕放烟花的互动槽位（轮换多种花型）
   refs: { heart: new THREE.Vector3(0, HEART_Y + .2, TREE.z), crown: new THREE.Vector3(0, TREE.y0 + TREE.h * .62, TREE.z) },
   layout: () => ({ aspect: frameSize.x / Math.max(frameSize.y, 1), key: layoutKey }),
+  sfx: { whistle: () => music.whistle(), boom: () => music.boom() },   // music 在下方才创建，箭头函数在首次触发时才解引用
 });
 scene.add(fireworks.group);
 syncViewport();   // 烟花在场景其余部分之后才建：面向镜头的星火四边形要知道画布的像素尺寸
@@ -479,6 +487,24 @@ if (paused || reduceMotion) skipBtn.classList.add("hidden");
 
 let unlocked = false;
 let freeCam = false;
+let galaxyOn = false, galaxyT = 0;   // 星散：成树散作星河（0 聚 / 1 散），实时平滑不进主时钟
+
+/* 点树 / 点小屋的拾取：把树轴与小屋中心投到屏幕上找最近点（解锁后点击的回应特效用） */
+const treeAxis = [];
+for (let i = 0; i <= 24; i++) treeAxis.push(new THREE.Vector3(0, TREE.y0 + TREE.h * (i / 24), TREE.z));
+const pickV = new THREE.Vector3(), treeFxPos = new THREE.Vector3();
+let treeFxT0 = -1e3, treeChime = 0;
+function treeHit(nx, ny) {
+  let bestY = -1, bd = .13;
+  for (const p of treeAxis) {
+    pickV.copy(p).project(camera);
+    if (pickV.z > 1) continue;
+    const dx = ((pickV.x * .5 + .5) - (nx * .5 + .5)) * 1.6, dy = (pickV.y * .5 + .5) - (ny * .5 + .5);
+    const d = Math.hypot(dx, dy);
+    if (d < bd) { bd = d; bestY = p.y; treeFxPos.copy(p); }
+  }
+  return bestY;
+}
 
 skipBtn.addEventListener("click", () => {
   T = Math.max(T, SHOW_END); // 星尘位置由 uS2/uG2/uForm 在着色器里解析求值，跳过后自然落到成树终态
@@ -486,6 +512,32 @@ skipBtn.addEventListener("click", () => {
 replayBtn.addEventListener("click", () => {
   T = 0; unlocked = false;
   controls.enabled = false; controls.autoRotate = false;
+});
+
+/* 星散 / 聚树：整棵树化回旋臂星河，再聚回圣诞树（解锁后可用；Space 同效） */
+scatterBtn.addEventListener("click", () => {
+  if (introActive || !unlocked) return;
+  galaxyOn = !galaxyOn;
+  scatterBtn.innerHTML = galaxyOn ? "聚树 <span>✦</span>" : "星散 <span>✦</span>";
+  if (galaxyOn) {
+    fireworks.spawn(-.34, .28); fireworks.spawn(.36, .22);   // 星散瞬间两朵烟花助兴
+    music.whoosh();
+    toast("星散成银河 · 璀璨如你");
+  } else {
+    music.chime();
+    toast("聚树成圣诞 · 团圆如初");
+  }
+});
+menuBtn.addEventListener("click", () => {
+  const open = actionsEl.classList.toggle("open");
+  menuBtn.setAttribute("aria-expanded", String(open));
+});
+addEventListener("keydown", e => {
+  if (e.code !== "Space" || introActive || paused || letter.isOpen || clip.isOpen) return;
+  const t = e.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+  e.preventDefault();
+  scatterBtn.click();
 });
 
 /* 终章解锁后点一下屏幕，就在那里放一朵烟花（按下到抬起几乎没有位移才算点击，拖动仍是旋转视角） */
@@ -496,12 +548,18 @@ canvas.addEventListener("pointerup", e => {
   const moved = Math.hypot(e.clientX - tapDown[0], e.clientY - tapDown[1]), held = performance.now() - tapDown[2];
   tapDown = null;
   if (held > 450 || moved > 8) return;
-  fireworks.spawn((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  const nx = (e.clientX / innerWidth) * 2 - 1, ny = -(e.clientY / innerHeight) * 2 + 1;
+  // 点到圣诞树：一圈金粉亮起回应（星散状态下树已经是星河，不响应）；点到小屋：整栋亮灯 + 风铃；
+  // 点到夜空：放一朵烟花
+  if (galaxyT < .5 && treeHit(nx, ny) >= 0) { music.chimeNote(treeChime++ % 5); treeFxT0 = T; return; }
+  const houseHit = town.hit(nx, ny, camera);
+  if (houseHit >= 0) { music.chimeNote(houseHit); return; }
+  fireworks.spawn(nx, ny);
 }, { passive: true });
 
 // 一次性提示：解锁那一刻告诉观众可以点屏幕放烟花
 const tapHint = document.createElement("div");
-tapHint.className = "tap-hint"; tapHint.textContent = "点一下屏幕，放一朵烟花";
+tapHint.className = "tap-hint"; tapHint.textContent = "点夜空放烟花 · 点树与小屋有回应";
 document.querySelector(".stage").append(tapHint);
 function showTapHint() {
   if (tapHint.classList.contains("on")) return;
@@ -668,6 +726,8 @@ function updateScene(T) {
       m.uniforms.uFade.value = .35 + .65 * clamp01((T - PHASE.scatter.start) / 1.2);
     }
   }
+  /* 星散：把成树的针叶混回旋臂星盘（实时平滑；galaxyT 只受按钮驱动，重播与采样不受影响） */
+  for (const m of poolMats) m.uniforms.uGalaxy.value = galaxyT;
 
   flashAt(flashBurst, clamp01(phaseT(PHASE.scatter, T) / .7), 2.6, END, .38);
 
@@ -678,9 +738,9 @@ function updateScene(T) {
   const tH = phaseT(PHASE.heart, T);
   flashAt(flashHeart, clamp01(tH / .5), 2.6, heart.group.position, .5);
 
-  /* 树雾光呼吸：成树过程中淡入，之后缓慢起伏 */
+  /* 树雾光呼吸：成树过程中淡入，之后缓慢起伏（星散时随树一起化开） */
   {
-    const mistIn = smoothstep(PHASE.form.start + .8, PHASE.form.end, T);
+    const mistIn = smoothstep(PHASE.form.start + .8, PHASE.form.end, T) * (1 - galaxyT);
     const mistOp = mistIn * (.09 + .03 * Math.sin(T * .45));
     mistA.scale.setScalar(7.6 + .5 * Math.sin(T * .38));
     mistA.material.opacity = mistOp;
@@ -688,12 +748,31 @@ function updateScene(T) {
     mistB.material.opacity = mistOp * .7;
     mistA.visible = mistB.visible = mistOp > .012;
   }
+  /* 点树的星火回应 */
+  {
+    const age = T - treeFxT0;
+    if (age >= 0 && age < .8) {
+      flashTree.visible = true;
+      flashTree.position.copy(treeFxPos);
+      flashTree.scale.setScalar(1.2 + age * 6);
+      flashTree.material.opacity = Math.pow(1 - age / .8, 2) * .5;
+    } else flashTree.visible = false;
+  }
 
   /* 雪：丝带牵到一半开始飘，爱心成形时漫天 —— 圣夜的味道 */
   snow.update(T, smoothstep(PHASE.ribbon.start + 1.5, PHASE.heart.start + 2.5, T));
   dust.update(T);
   town.update(T);   // 小镇在成树收尾时亮起，之后作为树后的远景常驻
   backdrop.update(T);   // 夜空的极光随时间流动，环绕时随轨道相机轻轻视差
+  /* 星散期间收起树上的实心配件（上面的 update 们每帧会重置可见性，覆写必须放在它们之后） */
+  if (galaxyT > .01) {
+    const lit = galaxyT < .45;
+    ribbon.group.visible = lit;
+    heart.group.visible = lit;
+    if (tree.wires) tree.wires.visible = lit;
+    if (tree.glow) tree.glow.visible = lit;
+    for (const b of baubleMeshes) b.visible = lit;
+  }
   if (useMirror) mirror.sync();
 
   /* 泛光节奏：每个增强都带平滑包络，时间线边界处不出现亮度阶跃（幅度收着点，亮而不炸） */
@@ -749,6 +828,7 @@ function renderFrame() {
   letterBtn.classList.toggle("hidden", T < REPLAY_AT);
   shareBtn.classList.toggle("hidden", T < UNLOCK_AT);
   clipBtn.classList.toggle("hidden", T < UNLOCK_AT);
+  scatterBtn.classList.toggle("hidden", T < UNLOCK_AT);
 
   updateScene(T);
   updateCamera(T);
@@ -779,6 +859,7 @@ function animate() {
   const raw = clock.getDelta();
   const dt = Math.min(raw, .25); // 单帧最多推进 250ms，避免切标签后画面瞬移
   if (!paused && !introActive) T += dt;   // 起始页期间主时钟待命，场景停在第 0 帧
+  galaxyT += ((galaxyOn ? 1 : 0) - galaxyT) * Math.min(1, dt * 2.8);   // 星散 / 聚树的实时平滑
   if (perfOn) {
     perf.frames.push([raw * 1000, T]);
     if (perf.frames.length > 2400) perf.frames.shift();
@@ -843,6 +924,8 @@ if (qs.has("debug")) window.__noel = { // 仅 ?debug 时暴露，供运行中调
   free: v => { freeCam = !!v; },
   recommended,   // 今天的推荐配色 id（null = URL 指定了配色，不做推荐）
   get dpr() { return livePx; },   // 运行时降档后的实际像素比
+  get galaxy() { return galaxyT; },   // 星散进度（0 聚 / 1 散）
+  treeHit: (x, y) => treeHit(x, y),   // 点树拾取（调试与测试用）
   taps: () => fireworks.tapsInfo && fireworks.tapsInfo(),   // 点击烟花：{ active, total, last }
   get locked() { return !unlocked; },   // 镜头是否仍由编排掌控（测试用：启动后不应被提前解锁）
   // 逐帧检查用：按给定的 T 跑一遍场景状态（不渲染、不改播放进度），返回可断言的数值。

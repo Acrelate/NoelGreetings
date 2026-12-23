@@ -104,6 +104,28 @@ const SKY_FRAG = `
     col += (uAurB * .20 + uSkyTint * 1.6) * waterSheen * (.16 + .09 * caustic) * lakeT;
     col += aur * band * .030 * (.4 + .6 * caustic) * lakeT;
 
+    // 流星：每 ~8 秒一颗，路径与时刻由周期号的哈希决定（uTime 确定性，逐帧可复现）
+    {
+      float mc = uTime * .125;
+      float mid = floor(mc), mf = fract(mc);
+      float mh = h21(vec2(mid, 7.3));
+      float mwin = smoothstep(0., .05, mf) * smoothstep(.30, .13, mf);   // 周期前段出现，拖尾收光
+      if (mh > .35 && mwin > 0.) {
+        float mt = (mf - .05) / .25;
+        vec2 m0 = vec2(mix(-.75, .55, h21(vec2(mid, 1.7))), mix(.30, .66, h21(vec2(mid, 2.9))));
+        vec2 mdir = normalize(vec2(.5 + .5 * h21(vec2(mid, 4.1)), -.45 - .35 * h21(vec2(mid, 5.3))));
+        float mlen = .16 + .12 * h21(vec2(mid, 6.1));
+        vec2 mp = m0 + mdir * mt * .9;
+        vec2 md2 = uv - mp;
+        float along = dot(md2, mdir);
+        float across = length(md2 - mdir * along);
+        float streakPos = exp(-pow((along + mlen * .5) / mlen, 2.));           // 头亮尾暗的光迹
+        float trail = streakPos * exp(-across * across * 1400.) * mwin * smoothstep(.62, .18, mt) * smoothstep(-.15, .2, puv.y);
+        col += vec3(.9, .95, 1.) * trail * .55;
+        col += vec3(1.) * smoothstep(.012, 0., length(md2)) * mwin * .8;       // 亮核
+      }
+    }
+
     // 星野繁星
     vec2 sUV = (uv + vec2(uYaw * .04, uPitch * .1)) * 120.;
     vec2 id = floor(sUV), gv = fract(sUV) - .5;
