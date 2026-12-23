@@ -183,7 +183,7 @@ async function waitBoot(cdp) {
     await sleep(200);
   }
   const text = await evaluate(cdp, "document.querySelector('.loading-text')?.textContent || ''");
-  throw new Error(`3D 引擎启动超时（loading 文案：${text}）`);
+  throw new Error(`3D 引擎启动超时（loading 文案：${text}）\n页面错误：\n${cdp.errors.join("\n") || "（无捕获）"}`);
 }
 
 // 无头浏览器里后台标签的 rAF 会被节流；交互测试统一轮询，不靠固定 sleep 猜时间

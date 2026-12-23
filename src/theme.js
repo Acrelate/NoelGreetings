@@ -75,6 +75,10 @@ const hueOf = ink => { const [, a, b] = toLab(ink.lin); return toDeg(Math.atan2(
 export const ROSE = {
   /* 背景、灯光、后期 */
   backdrop: hex(0x2a1017),             // 主体身后那团暗玫瑰（stage.js）
+  skyTint: lin(.012, .036, .082),      // 夜空基底：深蓝夜幕（背景 shader，移植自上游极光暮雪主题）
+  auroraA: lin(.12, .94, .66),         // 极光下缘：翡翠绿
+  auroraB: lin(.20, .56, .98),         // 极光中段：冰蓝
+  auroraC: lin(.68, .34, .94),         // 极光上缘：紫
   hemiSky: hex(0x5a2a44),              // 半球光的天光
   hemiGround: hex(0x0a0408),           // 半球光的地面色
   keyLight: hex(0xfff0f5),             // 主光：近白，带一点主色

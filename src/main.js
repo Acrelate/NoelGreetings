@@ -359,6 +359,11 @@ heart.group.position.set(0, HEART_Y, TREE.z);
 scene.add(heart.group);
 mirror.group.add(heart.mirror);   // 倒影孪生体自己跟随爱心的位置 / 摇转 / 心跳
 
+/* 树雾光：两团大半径低透明度的柔光叠在树心，给针叶粒子一层夜雾里的体积感（成树时随树亮起） */
+const mistA = makeFlash(TH.treeGlow.hex), mistB = makeFlash(TH.glowEdge.hex);
+mistA.position.set(0, 3.1, TREE.z - .2);
+mistB.position.set(0, 5.3, TREE.z - .3);
+
 /* ————— 雪 与 远景星尘 ————— */
 
 const snow = createSnow({ count: lowEnd ? 900 : 1800, pixelRatio: px });
@@ -673,10 +678,22 @@ function updateScene(T) {
   const tH = phaseT(PHASE.heart, T);
   flashAt(flashHeart, clamp01(tH / .5), 2.6, heart.group.position, .5);
 
+  /* 树雾光呼吸：成树过程中淡入，之后缓慢起伏 */
+  {
+    const mistIn = smoothstep(PHASE.form.start + .8, PHASE.form.end, T);
+    const mistOp = mistIn * (.09 + .03 * Math.sin(T * .45));
+    mistA.scale.setScalar(7.6 + .5 * Math.sin(T * .38));
+    mistA.material.opacity = mistOp;
+    mistB.scale.setScalar(4.3 + .35 * Math.sin(T * .38 + 1.7));
+    mistB.material.opacity = mistOp * .7;
+    mistA.visible = mistB.visible = mistOp > .012;
+  }
+
   /* 雪：丝带牵到一半开始飘，爱心成形时漫天 —— 圣夜的味道 */
   snow.update(T, smoothstep(PHASE.ribbon.start + 1.5, PHASE.heart.start + 2.5, T));
   dust.update(T);
   town.update(T);   // 小镇在成树收尾时亮起，之后作为树后的远景常驻
+  backdrop.update(T);   // 夜空的极光随时间流动，环绕时随轨道相机轻轻视差
   if (useMirror) mirror.sync();
 
   /* 泛光节奏：每个增强都带平滑包络，时间线边界处不出现亮度阶跃（幅度收着点，亮而不炸） */

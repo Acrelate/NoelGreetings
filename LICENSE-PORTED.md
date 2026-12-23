@@ -8,6 +8,7 @@
 - src/letter.js —— 「一封信」信封/信纸 DOM 结构、CSS 与开信状态机
 - src/calendar.js —— 农历/节气/节日数据表与换算（上游自述其农历数据源自 MIT 的 jjonline/calendar.js）
 - src/town.js —— 雪夜小镇粒子生成（Phase 2）
+- src/stage.js —— 夜空背景 shader（极光/月晕/远山/冰湖/星野，整体移植后按 vUv 重构坐标、接入主题色与轨道相机视差）
 - src/clip.js —— 竖屏分享短片录制器（Phase 3）
 - src/music.js —— 音乐盒曲目谱（Phase 3，仅音符数据）
 

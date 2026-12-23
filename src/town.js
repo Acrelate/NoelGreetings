@@ -37,6 +37,7 @@ attribute float aKind;
 uniform float uTime;
 uniform float uScale;
 uniform float uReveal;
+uniform float uBright;
 varying vec3 vColor;
 varying float vAlpha;
 void main() {
@@ -54,13 +55,12 @@ void main() {
     alpha = clamp((uReveal - aOrd * 0.55) / 0.45, 0.0, 1.0);
   }
   vAlpha = alpha;
-  vColor = color;
-  // 暖黄光的窗灯 / 门灯 / 小路按颜色挑出，做轻呼吸闪烁
+  // 暖黄光的窗灯 / 门灯 / 小路按颜色挑出（用原始颜色判断），整体提亮并让暖光更亮进 bloom
   float warm = step(0.85, color.r) * step(color.b, 0.62);
   float tw = 0.78 + 0.22 * sin(uTime * (1.6 + fract(aOrd * 7.0) * 2.4) + aOrd * 97.0);
-  vColor *= mix(1.0, tw, warm);
+  vColor = color * uBright * mix(1.0, 1.5, warm) * mix(1.0, tw, warm);
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
-  gl_PointSize = aSize * uScale / max(0.1, -mv.z);
+  gl_PointSize = aSize * uScale * 1.4 / max(0.1, -mv.z);
   gl_Position = projectionMatrix * mv;
 }
 `;
@@ -70,7 +70,7 @@ varying vec3 vColor;
 varying float vAlpha;
 void main() {
   float d = length(gl_PointCoord - 0.5) * 2.0;
-  float a = smoothstep(1.0, 0.25, d) * vAlpha;
+  float a = smoothstep(1.0, 0.15, d) * vAlpha;
   if (a < 0.004) discard;
   gl_FragColor = vec4(vColor * a, a);
 }
@@ -285,6 +285,7 @@ export function createTown({ tier = 1, pixelRatio = 1 } = {}) {
       uTime: { value: 0 },
       uScale: { value: 700 },
       uReveal: { value: 0 },
+      uBright: { value: 1.85 },
       uPx: { value: pixelRatio },
     },
     transparent: true,
@@ -297,8 +298,8 @@ export function createTown({ tier = 1, pixelRatio = 1 } = {}) {
   points.frustumCulled = false;
   const group = new THREE.Group();
   group.add(points);
-  // 生成坐标取自上游的树周尺度，这里整组放大并退到树后，成为地平线上的远景
-  const SCALE = 3.6, DIST = -15;
+  // 生成坐标取自上游的树周尺度：整组放大后环抱树脚两侧（原版小镇是画面主角之一）
+  const SCALE = 2.2, DIST = -6.2;
   group.scale.setScalar(SCALE);
   group.position.z = DIST;
 
