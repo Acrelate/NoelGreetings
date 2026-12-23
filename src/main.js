@@ -6,9 +6,10 @@ import {
   createRng, glowTexture, flareTexture, studioEnv, trailStrip, streakTexture, GLSL_STAR,
 } from "./lib.js";
 import { PHASE, SHOW_END, UNLOCK_AT, REPLAY_AT } from "./timeline.js";
-import { createEditor, createMessage, createPalette, createIntro } from "./ui.js";
+import { createEditor, createMessage, createPalette, createIntro, createDateChip } from "./ui.js";
 import { createLetter } from "./letter.js";
 import { personal } from "./personal.js";
+import { recommendTheme } from "./calendar.js";
 import { theme, TH, THEMES, createTheme, applyCssTheme, themeUrl } from "./theme.js";
 import { createMusic } from "./music.js";
 import { createGifts, GIFT_LAYOUT } from "./gift.js";
@@ -20,6 +21,7 @@ import { treeTargets, needleMaterial, createTree } from "./tree.js";
 import { createRibbon } from "./ribbon.js";
 import { createHeart } from "./heart.js";
 import { createSnow, createDust } from "./snow.js";
+import { createTown } from "./town.js";
 import { createBackdrop, createMirror } from "./stage.js";
 
 /* ————— 基础 ————— */
@@ -361,6 +363,9 @@ const snow = createSnow({ count: lowEnd ? 900 : 1800, pixelRatio: px });
 scene.add(snow.points);
 const dust = createDust({ pixelRatio: px });
 scene.add(dust.points);
+// 雪夜小镇：树后地平线上的远景（成树收尾时淡入，之后常驻）
+const town = createTown({ tier: lowEnd ? 0.35 : 1, pixelRatio: px });
+scene.add(town.group);
 frameScene();
 syncViewport();
 new ResizeObserver(frameScene).observe(frame);
@@ -439,6 +444,7 @@ syncViewport();   // 烟花在场景其余部分之后才建：面向镜头的�
 applyCssTheme();   // 界面配色写进 CSS 变量（style.css 里的默认值就是玫瑰粉）
 const editor = createEditor(document.querySelector("#editor"));
 const message = createMessage(document.querySelector("#message"));
+createDateChip(document.querySelector(".stage"));   // 右上角日期牌（日期 · 农历 · 节日，自己按跨天刷新）
 
 /* 配色选择：预设色块 + 自定义色相。选定的配色写进地址（?theme= / ?hue=）后重新开始，其余查询参数原样保留 ——
    配色是链接的一部分，转发出去的人看到的是同一种颜色 */
@@ -535,8 +541,10 @@ function toast(text) {
 /* 起始页：先选色再开播。带 ?start / ?t= / ?pause / ?debug 或系统要求减少动态时跳过（调试与截图工作流不变）。
    场景照常初始化并在 T = 0 待命，起始页盖在上面；开播只是开始推进主时钟 */
 let introActive = !qs.has("start") && !qs.has("t") && !qs.has("pause") && !qs.has("debug") && !reduceMotion;
+// 节日/日期感知的主题推荐：URL 明确指定配色（?theme/?hue）时完全尊重它，不推荐
+const recommended = (qs.has("theme") || qs.has("hue")) ? null : recommendTheme(Date.now());
 const intro = introActive ? createIntro(document.querySelector(".stage"), {
-  themes: THEMES, current: theme, accentAt: createTheme, start: startShow,
+  themes: THEMES, current: theme, accentAt: createTheme, start: startShow, recommended,
 }) : null;
 function startShow(sel) {
   const sameTheme = sel.id === theme.id && (sel.id !== "custom" || Math.round(sel.hue) === Math.round(theme.hue));
@@ -651,6 +659,7 @@ function updateScene(T) {
   /* 雪：丝带牵到一半开始飘，爱心成形时漫天 —— 圣夜的味道 */
   snow.update(T, smoothstep(PHASE.ribbon.start + 1.5, PHASE.heart.start + 2.5, T));
   dust.update(T);
+  town.update(T);   // 小镇在成树收尾时亮起，之后作为树后的远景常驻
   if (useMirror) mirror.sync();
 
   /* 泛光节奏：每个增强都带平滑包络，时间线边界处不出现亮度阶跃（幅度收着点，亮而不炸） */
@@ -769,10 +778,11 @@ window.__debugComet = s => { // 调试探针：采样彗星轨迹
   return { x: +v.x.toFixed(2), y: +v.y.toFixed(2), z: +v.z.toFixed(2) };
 };
 if (qs.has("debug")) window.__noel = { // 仅 ?debug 时暴露，供运行中调灯光 / 泛光 / 机位
-  THREE, scene, camera, renderer, post, bloom, controls, gifts, entrance, vortex, pool, perf, fireworks, ambience, theme,
+  THREE, scene, camera, renderer, post, bloom, controls, gifts, entrance, vortex, pool, perf, fireworks, ambience, theme, town,
   seek: t => { T = t; },
   get T() { return T; },
   free: v => { freeCam = !!v; },
+  recommended,   // 今天的推荐配色 id（null = URL 指定了配色，不做推荐）
   taps: () => fireworks.tapsInfo && fireworks.tapsInfo(),   // 点击烟花：{ active, total, last }
   get locked() { return !unlocked; },   // 镜头是否仍由编排掌控（测试用：启动后不应被提前解锁）
   // 逐帧检查用：按给定的 T 跑一遍场景状态（不渲染、不改播放进度），返回可断言的数值。

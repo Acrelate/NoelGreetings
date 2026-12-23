@@ -666,7 +666,11 @@ async function main() {
     const introShown = await waitUntil(cdpI, introVisible, 30000);
     await sleep(1400);   // 起始页期间主时钟必须一直待命
     const parked = await evaluate(cdpI, introState);
-    check("无参数打开：显示起始页且时间线未开播", introShown && parked.intro && parked.rows === 0 && parked.skipHidden && parked.accent === "#ff8fb8" && parked.pressed === "rose", JSON.stringify(parked));
+    // 节日/日期感知：无参数时起始页预选「今日推荐」配色（calendar.js），测试按当天期望值断言
+    const recoExpected = await evaluate(cdpI, "(async () => (await import('./src/calendar.js')).recommendTheme(Date.now()))()");
+    check("无参数打开：显示起始页且时间线未开播（预选今日推荐色）", introShown && parked.intro && parked.rows === 0 && parked.skipHidden && parked.accent === "#ff8fb8" && parked.pressed === recoExpected, JSON.stringify({ ...parked, recoExpected }));
+    const recoLine = await evaluate(cdpI, "document.querySelector('.intro-reco')?.textContent ?? null");
+    check("起始页推荐行与预选一致", (recoExpected !== "rose") ? ((recoLine || "").includes("今日推荐") && recoLine.includes({ pine: "松绿", gold: "鎏金", crimson: "绯红", ice: "冰蓝", violet: "紫" }[recoExpected] || recoExpected)) : recoLine === null, `reco=${recoLine} expected=${recoExpected}`);
     {
       const { data } = await cdpI.send("Page.captureScreenshot", { format: "png" });
       await writeFile(resolve(ARTIFACTS, "intro-desktop.png"), Buffer.from(data, "base64"));
@@ -803,6 +807,50 @@ async function main() {
     await evaluate(cdpG2, "document.querySelector('.lt-env').click()");
     const defaultLetter = await waitUntil(cdpG2, "(() => { const t = document.querySelector('.lt-text'); return t && !t.classList.contains('typing') && t.textContent.includes('见字如面'); })()", 20000);
     check("无自定义信时使用默认信文案", defaultLetter, `ok=${defaultLetter}`);
+
+    /* ————— 时光引擎 ————— */
+    console.log("\n[时光] 农历 · 节日 · 主题推荐 · 日期牌");
+    const cal = await evaluate(cdpG2, `(async () => {
+      const c = await import('./src/calendar.js');
+      const bjMid = (y, m, d) => Date.UTC(y, m - 1, d) - 8 * 3600000;
+      const l1 = c.solar2lunar(2026, 2, 17);   // 2026 年春节
+      return {
+        lunar: c.lunarText(l1),
+        xmasDay: (c.getYearFestivals(2026).find(e => e.k === 'xmas') || {}).m + "/" + (c.getYearFestivals(2026).find(e => e.k === 'xmas') || {}).d,
+        xmasEve: c.todaysFestivals(bjMid(2026, 12, 24)).map(e => c.festName(e)).join(","),
+        spring: c.todaysFestivals(bjMid(2026, 2, 17)).map(e => c.festName(e)).join(","),
+        recXmas: c.recommendTheme(bjMid(2026, 12, 24)),
+        recNy: c.recommendTheme(bjMid(2025, 12, 31)),
+        recPlain: c.recommendTheme(bjMid(2026, 6, 15)),
+        termOk: c.termDay(2026, 24) >= 21 && c.termDay(2026, 24) <= 22,   // 2026 冬至在 12/21-22
+      };
+    })()`);
+    check("农历换算：2026-02-17 为丙午年正月初一", cal.lunar === "丙午年 正月初一", JSON.stringify(cal));
+    check("节日表：圣诞节 12/25、平安夜与春节当日可识别", cal.xmasDay === "12/25" && cal.xmasEve.includes("平安夜") && cal.spring.includes("春节"), JSON.stringify(cal));
+    check("主题推荐：圣诞季松绿、跨年金色、平常玫瑰粉", cal.recXmas === "pine" && cal.recNy === "gold" && cal.recPlain === "rose", JSON.stringify(cal));
+    check("节气表：2026 冬至落在 12/21-22", cal.termOk, `termDay=${cal.termOk}`);
+    const chip = await evaluate(cdpG2, `(() => { const c = document.querySelector('.date-chip');
+      return { text: c?.textContent ?? null,
+        ok: !!c && /月\\d+日 周. · /.test(c.textContent) && c.textContent.includes("年") }; })()`);
+    check("日期牌含日期 · 星期 · 农历", chip.ok, JSON.stringify(chip));
+    const letterLunar = await evaluate(cdpG2, `(() => {
+      document.querySelector('#letterButton').click();
+      return document.querySelector('.lt-year').textContent; })()`);
+    // 年份行形如「2026 · 丙午年 冬月十三」——干支部分按格式校验，不写死某一年
+    check("信头年份行带农历干支", /^\d{4} · [甲乙丙丁戊己庚辛壬癸][子丑寅卯辰巳午未申酉戌亥]年/.test(letterLunar || ""), `year=${letterLunar}`);
+    await evaluate(cdpG2, "document.querySelector('.lt-close').click()");
+    // 雪夜小镇：成树收尾前隐身，之后亮起并常驻（粒子规模在低档也足够成形）
+    await evaluate(cdpG2, "window.__noel.seek(13.5)");
+    const townEarlyHidden = await waitUntil(cdpG2, "!window.__noel.town.group.children[0].visible", 3000);
+    await evaluate(cdpG2, "window.__noel.seek(27)");
+    const townOn = await waitUntil(cdpG2, "window.__noel.town.group.children[0].visible && window.__noel.town.count > 2000", 3000);
+    check("雪夜小镇：成树前隐身、终章亮起且粒子规模就位", townEarlyHidden && townOn, `early=${townEarlyHidden} on=${townOn}`);
+    {
+      await sleep(600);
+      const { data } = await cdpG2.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(resolve(ARTIFACTS, "town-greeting.png"), Buffer.from(data, "base64"));
+    }
+    check("时光引擎流程无脚本错误", cdpG2.errors.length === 0, cdpG2.errors.join(" | "));
     check("默认文案流程无脚本错误", cdpG2.errors.length === 0, cdpG2.errors.join(" | "));
 
     /* ————— 12. 互动烟花 ————— */

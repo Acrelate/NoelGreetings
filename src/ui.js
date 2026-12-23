@@ -5,6 +5,7 @@ import {
   CODE_LINES, T_MERRY, MERRY_STEP, T_TO, T_FROM, BLESSING_LINES, BLESSING_STARTS, BLESSING_CPS,
 } from "./timeline.js";
 import { personal } from "./personal.js";
+import { bjParts, solar2lunar, lunarText, todaysFestivals, mainFestOf, festName, wdLabel } from "./calendar.js";
 
 const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -171,19 +172,43 @@ export function createPalette(root, { themes, current, accentAt, pick }) {
   };
 }
 
+// 右上角日期牌：日期 · 星期 · 农历 · 节日（北京时间口径与上游一致；跨天时刷新）
+export function createDateChip(root) {
+  const chip = document.createElement("div"); chip.className = "date-chip";
+  root.append(chip);
+  let dayKey = 0;
+  function sync() {
+    const now = Date.now();
+    const b = bjParts(now);
+    const key = b.y * 10000 + b.m * 100 + b.d;
+    if (key === dayKey) return;
+    dayKey = key;
+    const lun = solar2lunar(b.y, b.m, b.d);
+    const fest = mainFestOf(todaysFestivals(now));
+    chip.textContent = `${b.m}月${b.d}日 ${wdLabel(b.dow)} · ${lunarText(lun)}` + (fest ? ` · ${festName(fest)}` : "");
+  }
+  sync();
+  setInterval(sync, 30000);
+  return chip;
+}
+
 // 起始页：先选色再开播。色块 / 滑杆只改选中态、并给卡片染上预览色，不刷新页面；
-// 「开启祝福」时把选中的配色交给 start（main.js 决定直接开播还是带 start=1 跳转）
-export function createIntro(root, { themes, current, accentAt, start }) {
+// 「开启祝福」时把选中的配色交给 start（main.js 决定直接开播还是带 start=1 跳转）。
+// recommended：今天推荐的配色 id（节日/日期感知，calendar.js 的 recommendTheme），无 URL 参数时预选它
+export function createIntro(root, { themes, current, accentAt, start, recommended = null }) {
   const intro = document.createElement("section"); intro.className = "intro"; intro.hidden = true;
   intro.setAttribute("role", "dialog"); intro.setAttribute("aria-label", "选择配色并开启祝福");
   const card = document.createElement("div"); card.className = "intro-card";
   const star = document.createElement("div"); star.className = "intro-star"; star.textContent = "✦";
   const title = document.createElement("h1"); title.className = "intro-title"; title.textContent = "NoelGreetings";
   const sub = document.createElement("p"); sub.className = "intro-sub"; sub.textContent = "选一种颜色，开启祝福";
+  const reco = recommended && recommended !== current.id ? themes.find(t => t.id === recommended) : null;
+  const recoEl = reco ? document.createElement("p") : null;
+  if (recoEl) { recoEl.className = "intro-reco"; recoEl.textContent = `今日推荐 ✦ ${reco.label}`; }
   const go = document.createElement("button"); go.id = "startButton"; go.className = "ghost intro-start"; go.type = "button";
   go.innerHTML = "开启祝福 <span>✦</span>";
 
-  let selected = { id: current.id, hue: current.hue };
+  let selected = reco ? { id: reco.id, hue: reco.hue } : { id: current.id, hue: current.hue };
   const controls = createColorControls({
     themes, current: selected, accentAt,
     onPick: (id, hue) => select(id ? { id, hue: themes.find(t => t.id === id).hue } : { id: "custom", hue }),
@@ -197,7 +222,9 @@ export function createIntro(root, { themes, current, accentAt, start }) {
     card.style.setProperty("--accent-rgb", th.uiAccent.rgb);
   }
   go.addEventListener("click", () => start(selected));
-  card.append(star, title, sub, controls.swatches, controls.custom, go);
+  card.append(star, title, sub);
+  if (recoEl) card.append(recoEl);
+  card.append(controls.swatches, controls.custom, go);
   intro.append(card);
   root.append(intro);
   select(selected);

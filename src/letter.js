@@ -5,9 +5,9 @@
 // 开信音效用 music.chime()（本项目八音盒音色），触感反馈沿用 navigator.vibrate。
 
 import { personal } from "./personal.js";
+import { bjParts, solar2lunar, lunarText, todaysFestivals, mainFestOf, festName, wdLabel, periodLabel } from "./calendar.js";
 
 const REDUCE = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const WD = "日一二三四五六";
 
 // 触感反馈：只在真实用户手势里调用（自动化脚本里 vibrate 会被浏览器拦截并记一条控制台错误）
 function haptic(ms) { try { if (navigator.userActivation && navigator.userActivation.isActive) navigator.vibrate(ms); } catch (e) {} }
@@ -46,18 +46,17 @@ export function createLetter(mount, { chime } = {}) {
 
   let open = false, typing = false, timer = 0, fullText = "";
 
-  /* 信头：收礼人 / 年份 / 落款 / 日期（Phase 2：年份行换成「丙午年 · 冬」式农历，日期行追加节日名） */
+  /* 信头：收礼人 / 年份·农历 / 落款 / 日期·星期·时段·节日（结构对齐上游 fillLetterMeta） */
   function fillMeta() {
-    const now = new Date();
-    const y = now.getFullYear(), mo = now.getMonth() + 1, d = now.getDate(), h = now.getHours();
+    const now = Date.now(), b = bjParts(now);
+    const fest = mainFestOf(todaysFestivals(now));
+    const lun = solar2lunar(b.y, b.m, b.d);
     const nm = personal.to || "亲爱的你";
     envTo.textContent = nm;
-    year.textContent = String(y);
+    year.textContent = b.y + " · " + lunarText(lun);
     salute.textContent = nm + "：";
     sign.textContent = "来自 · " + (personal.from || "你");
-    const period = h < 5 ? "凌晨" : h < 9 ? "清晨" : h < 12 ? "上午" : h < 14 ? "午间"
-      : h < 18 ? "午后" : h < 22 ? "夜晚" : "深夜";
-    date.textContent = `${y}年${mo}月${d}日 · 星期${WD[now.getDay()]} · ${period}`;
+    date.textContent = `${b.y}年${b.m}月${b.d}日 · ${wdLabel(b.dow)} · ${periodLabel(b.h)}` + (fest ? ` · ${festName(fest)}` : "");
   }
 
   function openLetter() {

@@ -159,6 +159,7 @@ button { font: inherit }
   text-shadow: 0 0 24px rgba(var(--accent-rgb), .35);
 }
 .intro-sub { margin: -4px 0 4px; font-size: 12px; letter-spacing: 5px; color: var(--accent-soft) }
+.intro-reco { margin: -10px 0 -8px; font-size: 11px; letter-spacing: 3px; color: var(--accent) }
 .intro .swatches { gap: 14px }
 .intro .swatch { width: 34px; height: 34px }
 .intro-start { margin-top: 8px; padding: 12px 30px; font-size: 13px; letter-spacing: 6px }
@@ -178,6 +179,14 @@ button { font: inherit }
   opacity: 0; transition: opacity .8s; pointer-events: none; white-space: nowrap;
 }
 .tap-hint.on { opacity: .85 }
+
+/* —— 右上角日期牌：日期 · 星期 · 农历 · 节日 —— */
+.date-chip {
+  position: absolute; z-index: 2; top: 4%; right: 6%;
+  font-size: 10.5px; letter-spacing: .16em; color: var(--accent-soft);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, .85);
+  pointer-events: none; white-space: nowrap; opacity: .82;
+}
 
 /* —— 加载 —— */
 .loading {
@@ -214,6 +223,7 @@ html.retheme .loading, html.retheme .loading-star { color: #f1e8e2 }
     margin: 1.5vh var(--inset) max(3vh, 12px, env(safe-area-inset-bottom)) 0;
     gap: 8px; flex-wrap: wrap; max-width: 100%;
   }
+  .date-chip { top: max(10px, 2vh); right: var(--inset); font-size: 9.5px }
   .ghost { min-height: 40px; padding: 8px 10px; font-size: 10.5px; letter-spacing: 1px }   /* 多了「颜色」按钮，小屏横排也要放得下 */
   .editor {
     inset: 0; align-self: stretch; display: flex; flex-direction: column;
