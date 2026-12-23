@@ -2,8 +2,9 @@
 // 前两者都按主时钟 T 渲染（可跳过/重播），内部只做最小 DOM 差量更新。
 
 import {
-  CODE_LINES, T_MERRY, MERRY_STEP, T_TO, BLESSING_LINES, BLESSING_STARTS, BLESSING_CPS,
+  CODE_LINES, T_MERRY, MERRY_STEP, T_TO, T_FROM, BLESSING_LINES, BLESSING_STARTS, BLESSING_CPS,
 } from "./timeline.js";
+import { personal } from "./personal.js";
 
 const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -81,7 +82,7 @@ export function createMessage(root) {
     const s = document.createElement("span"); s.textContent = ch; s.style.whiteSpace = "pre";
     merry.append(s); return s;
   });
-  const to = document.createElement("div"); to.className = "msg-to"; to.textContent = "TO:亲爱的你";
+  const to = document.createElement("div"); to.className = "msg-to"; to.textContent = "TO:" + (personal.to || "亲爱的你");
   const list = document.createElement("div"); list.className = "msg-lines";
   const caret = document.createElement("span"); caret.className = "caret";
   const rows = BLESSING_LINES.map(src => {
@@ -89,11 +90,17 @@ export function createMessage(root) {
     const body = document.createElement("span"); row.append(body); list.append(row);
     return { row, body, len: src.length, chars: -1 };
   });
+  // 署名行：链接里带 from 才出现，祝福写完后淡入（timeline.js 的 T_FROM）
+  const fromRow = personal.from
+    ? Object.assign(document.createElement("div"), { className: "msg-from", textContent: "—— 来自 " + personal.from })
+    : null;
   root.append(merry, to, list);
+  if (fromRow) root.append(fromRow);
 
   function sync(T) {
     letters.forEach((s, i) => s.classList.toggle("in", T >= T_MERRY + i * MERRY_STEP));
     to.classList.toggle("in", T >= T_TO);
+    if (fromRow) fromRow.classList.toggle("in", T >= T_FROM);
     // 先统一计算每行的可见字数，再渲染（避免逐行累加状态造成多行光标）
     rows.forEach((r, i) => {
       const st = BLESSING_STARTS[i];

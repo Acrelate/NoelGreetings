@@ -727,6 +727,84 @@ async function main() {
     check("调试参数跳过起始页", await evaluate(cdpSkip, "!document.querySelector('.intro')"));
     check("起始页流程无脚本错误", [cdpI, cdpI2, cdpI3, cdpI4, cdpRM2].every(p => p.errors.length === 0), [cdpI, cdpI2, cdpI3, cdpI4, cdpRM2].flatMap(p => p.errors).join(" | "));
 
+    /* ————— 礼物链接 · 一封信 · 分享 ————— */
+    console.log("\n[礼物] to/m/from 链接个性化 + 信封 + 分享");
+    const enc = encodeURIComponent;
+    const { cdp: cdpG } = await openTarget(cdpPort, base + `?debug&start=1&to=${enc("小鱼")}&m=${enc("愿你平安喜乐，万事胜意。")}&from=${enc("阿树")}&letter=${enc("圣诞快乐呀。今年的雪来得刚刚好，愿你眼里有光，心中有暖。")}`);
+    pages.push(cdpG);
+    await waitBoot(cdpG);
+    await evaluate(cdpG, "window.__noel.seek(23)");
+    const msgTo = await evaluate(cdpG, "document.querySelector('.msg-to')?.textContent");
+    check("收礼人写进祝福卡 TO 行", msgTo === "TO:小鱼", `to=${msgTo}`);
+    await evaluate(cdpG, "window.__noel.seek(26)");
+    const msgDone = await waitUntil(cdpG, `(() => { const f = document.querySelector('.msg-from');
+      return f && f.classList.contains('in') && [...document.querySelectorAll('.msg-line')].map(r => r.textContent).join("") === "愿你平安喜乐，万事胜意。"; })()`, 8000);
+    const msgFull = await evaluate(cdpG, `({ lines: [...document.querySelectorAll('.msg-line')].map(r => r.textContent).join(""),
+      from: document.querySelector('.msg-from')?.textContent ?? null,
+      greet: [...document.querySelectorAll('.ed-row')].map(r => r.textContent).join("") })`);
+    check("祝福全文与署名按链接渲染，署名行淡入", msgDone && msgFull.from === "—— 来自 阿树" && msgFull.greet.includes('greet("Merry Christmas, 小鱼")'), JSON.stringify(msgFull));
+    // 信封：按钮与重播同规则出现 → 开信封 → 信纸逐字 → 重读 → 收好
+    await evaluate(cdpG, "window.__noel.seek(33)");
+    const letterBtnOn = await waitUntil(cdpG, "!document.querySelector('#letterButton').classList.contains('hidden')", 8000);
+    await evaluate(cdpG, "document.querySelector('#letterButton').click()");
+    const envShown = await waitUntil(cdpG, "document.querySelector('.lt-modal')?.classList.contains('show')", 6000);
+    check("「信」按钮出现且点击后信封浮层弹出", letterBtnOn && envShown, `btn=${letterBtnOn} modal=${envShown}`);
+    {
+      const { data } = await cdpG.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(resolve(ARTIFACTS, "letter-envelope.png"), Buffer.from(data, "base64"));
+    }
+    await evaluate(cdpG, "document.querySelector('.lt-env').click()");
+    const paperOpen = await waitUntil(cdpG, "document.querySelector('.lt-modal').classList.contains('open')", 6000);
+    const typed = await waitUntil(cdpG, "(() => { const t = document.querySelector('.lt-text'); return t && !t.classList.contains('typing') && t.textContent.includes('心中有暖'); })()", 15000);
+    const letterMeta = await evaluate(cdpG, `({ env: document.querySelector('.lt-env-to-name')?.textContent,
+      sign: document.querySelector('.lt-sign')?.textContent,
+      date: document.querySelector('.lt-date')?.textContent })`);
+    check("信封翻开后信纸逐字写出链接里的信", paperOpen && typed, `open=${paperOpen} typed=${typed}`);
+    check("信头称呼与落款来自链接参数", letterMeta.env === "小鱼" && letterMeta.sign === "来自 · 阿树" && /年.*月.*日/.test(letterMeta.date || ""), JSON.stringify(letterMeta));
+    {
+      const { data } = await cdpG.send("Page.captureScreenshot", { format: "png" });
+      await writeFile(resolve(ARTIFACTS, "letter-open.png"), Buffer.from(data, "base64"));
+    }
+    await evaluate(cdpG, "document.querySelector('.lt-btn[data-act=\"replay\"]').click()");
+    const retyping = await evaluate(cdpG, "document.querySelector('.lt-text').classList.contains('typing')");
+    await evaluate(cdpG, "document.querySelector('.lt-btn[data-act=\"done\"]').click()");
+    const letterClosed = await waitUntil(cdpG, "!document.querySelector('.lt-modal').classList.contains('show')", 6000);
+    check("重读重新逐字书写，收好关闭浮层", retyping && letterClosed, `retyping=${retyping} closed=${letterClosed}`);
+    // 分享：把系统分享面板换成剪贴板路径，断言轻提示出现
+    await evaluate(cdpG, "Object.defineProperty(navigator, 'share', { configurable: true, value: undefined })");
+    await evaluate(cdpG, "document.querySelector('#shareButton').click()");
+    const toastOn = await waitUntil(cdpG, "!!document.querySelector('.toast.on')", 6000);
+    check("分享按钮复制链接并弹出轻提示", toastOn, `toast=${toastOn}`);
+    check("礼物链接流程无脚本错误", cdpG.errors.length === 0, cdpG.errors.join(" | "));
+
+    // 无参数：默认文案与默认信；折行函数的截断行为
+    const { cdp: cdpG2 } = await openTarget(cdpPort, base + "?debug&start=1");
+    pages.push(cdpG2);
+    await waitBoot(cdpG2);
+    await evaluate(cdpG2, "window.__noel.seek(26)");
+    await sleep(300);
+    const msgDefault = await evaluate(cdpG2, `({ to: document.querySelector('.msg-to')?.textContent,
+      from: !!document.querySelector('.msg-from') })`);
+    check("无参数时保持默认祝福卡且无署名行", msgDefault.to === "TO:亲爱的你" && !msgDefault.from, JSON.stringify(msgDefault));
+    const wrapTest = await evaluate(cdpG2, `(async () => {
+      const { wrapBlessing } = await import('./src/personal.js');
+      const long = "一".repeat(20) + "，" + "二".repeat(60);   // 81 字 > 5×14：末行必须截断加省略号
+      const w1 = wrapBlessing("短句");
+      const w2 = wrapBlessing(long);
+      const w3 = wrapBlessing("第一行\\n第二行");
+      return { w1, w2, w3,
+        ok1: w1.length === 1 && w1[0] === "短句",
+        ok2: w2.length <= 5 && w2.every(l => l.length <= 14) && w2[w2.length - 1].endsWith("…"),
+        ok3: w3.join("") === "第一行第二行" };
+    })()`);
+    check("祝福短句折行：短句单行、超长截断加省略号、尊重显式换行", wrapTest.ok1 && wrapTest.ok2 && wrapTest.ok3, JSON.stringify(wrapTest));
+    await evaluate(cdpG2, "window.__noel.seek(33)");
+    await evaluate(cdpG2, "document.querySelector('#letterButton').click()");
+    await evaluate(cdpG2, "document.querySelector('.lt-env').click()");
+    const defaultLetter = await waitUntil(cdpG2, "(() => { const t = document.querySelector('.lt-text'); return t && !t.classList.contains('typing') && t.textContent.includes('见字如面'); })()", 20000);
+    check("无自定义信时使用默认信文案", defaultLetter, `ok=${defaultLetter}`);
+    check("默认文案流程无脚本错误", cdpG2.errors.length === 0, cdpG2.errors.join(" | "));
+
     /* ————— 12. 互动烟花 ————— */
     console.log("\n[互动] 点击屏幕放烟花");
     const { cdp: cdpT } = await openTarget(cdpPort, base + "?debug&start=1");

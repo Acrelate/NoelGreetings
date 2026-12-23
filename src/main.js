@@ -7,6 +7,8 @@ import {
 } from "./lib.js";
 import { PHASE, SHOW_END, UNLOCK_AT, REPLAY_AT } from "./timeline.js";
 import { createEditor, createMessage, createPalette, createIntro } from "./ui.js";
+import { createLetter } from "./letter.js";
+import { personal } from "./personal.js";
 import { theme, TH, THEMES, createTheme, applyCssTheme, themeUrl } from "./theme.js";
 import { createMusic } from "./music.js";
 import { createGifts, GIFT_LAYOUT } from "./gift.js";
@@ -27,6 +29,8 @@ const loading = document.querySelector("#loading");
 const skipBtn = document.querySelector("#skipButton");
 const replayBtn = document.querySelector("#replayButton");
 const musicBtn = document.querySelector("#musicButton");
+const letterBtn = document.querySelector("#letterButton");
+const shareBtn = document.querySelector("#shareButton");
 
 const TREE = { y0: 0.55, h: 7.1, r: 2.45, z: -0.25 };   // 树冠底部高度、树高、底半径、树轴
 const GIFT_TOP = new THREE.Vector3(GIFT_LAYOUT[0].x, 1.1, GIFT_LAYOUT[0].z);   // 主礼物盒口（树干前方）
@@ -503,6 +507,31 @@ musicBtn.addEventListener("click", () => {
 music.tryStart();
 window.__noelMusic = music; // 调试用
 
+/* 一封信与分享：把祝福真正送出去 —— 「信」按钮与重播同规则出现，「分享」在解锁后出现 */
+const letter = createLetter(document.querySelector(".stage"), { chime: () => music.chime() });
+letterBtn.addEventListener("click", () => letter.open());
+shareBtn.addEventListener("click", shareGreeting);
+async function shareGreeting() {
+  const url = String(location.href);
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: document.title, text: personal.to ? `给${personal.to}的圣诞祝福` : "NoelGreetings 圣诞祝福", url });
+      return;
+    } catch (e) { if (e && e.name === "AbortError") return; }   // 用户取消了系统分享面板
+  }
+  try { await navigator.clipboard.writeText(url); toast("链接已复制，去送给 TA 吧"); }
+  catch (e) { toast("复制失败，请从地址栏手动复制"); }
+}
+let toastTimer = 0;
+function toast(text) {
+  let el = document.querySelector(".toast");
+  if (!el) { el = document.createElement("div"); el.className = "toast"; document.querySelector(".stage").append(el); }
+  el.textContent = text;
+  el.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("on"), 2600);
+}
+
 /* 起始页：先选色再开播。带 ?start / ?t= / ?pause / ?debug 或系统要求减少动态时跳过（调试与截图工作流不变）。
    场景照常初始化并在 T = 0 待命，起始页盖在上面；开播只是开始推进主时钟 */
 let introActive = !qs.has("start") && !qs.has("t") && !qs.has("pause") && !qs.has("debug") && !reduceMotion;
@@ -670,6 +699,8 @@ function renderFrame() {
   message.sync(T);
   skipBtn.classList.toggle("hidden", paused || introActive || !(T > .6 && T < SHOW_END - .3));
   replayBtn.classList.toggle("hidden", T < REPLAY_AT);
+  letterBtn.classList.toggle("hidden", T < REPLAY_AT);
+  shareBtn.classList.toggle("hidden", T < UNLOCK_AT);
 
   updateScene(T);
   updateCamera(T);

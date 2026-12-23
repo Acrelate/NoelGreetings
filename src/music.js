@@ -81,13 +81,22 @@ export function createMusic() {
     return tryStart();
   }
 
+  // 一声轻响（信封翻开等小仪式时刻）：复用八音盒音色，不进入循环播放
+  function chime() {
+    ensure();
+    if (ctx.state === "suspended") ctx.resume();
+    const t = ctx.currentTime + .01;
+    bell(88, t, .5);
+    bell(93, t + .09, .7);
+  }
+
   // 自动播放被拦截时，任何一次点击后自动恢复
   window.addEventListener("pointerdown", () => {
     if (wanted && !playing) tryStart();
   }, { passive: true });
 
   return {
-    tryStart, toggle, stop,
+    tryStart, toggle, stop, chime,
     get playing() { return playing; },
   };
 }

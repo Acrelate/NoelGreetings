@@ -8,3 +8,7 @@ tests/artifacts/
 tests/artifacts-baseline/
 tests/.chrome-profile/
 tests/.baseline/
+reference/
+tests/artifacts-*/
+tests/.before-gpu/
+.zcode/
